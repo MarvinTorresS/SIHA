@@ -139,16 +139,19 @@ model seccion {
 }
 
 model estudiante {
-  id_estudiante   Int               @id @default(autoincrement())
-  carnet          String            @unique(map: "uq_estudiante_carnet") @db.VarChar(20)
-  nombre          String            @db.VarChar(200)
-  correo          String            @unique(map: "uq_estudiante_correo") @db.VarChar(150)
-  id_carrera      Int
-  ciclo_actual_id String            @default("") @db.VarChar(10)
-  password_hash   String            @db.VarChar(100)
-  creado_en       DateTime          @default(now()) @db.Timestamptz(6)
-  carrera         carrera           @relation(fields: [id_carrera], references: [id_carrera], onUpdate: NoAction, map: "fk_estudiante_carrera")
-  historial       historial_curso[]
+  id_estudiante        Int                    @id @default(autoincrement())
+  carnet               String                 @unique(map: "uq_estudiante_carnet") @db.VarChar(20)
+  nombre               String                 @db.VarChar(200)
+  correo               String                 @unique(map: "uq_estudiante_correo") @db.VarChar(150)
+  id_carrera           Int
+  ciclo_actual_id      String                 @default("") @db.VarChar(10)
+  password_hash        String                 @db.VarChar(100)
+  creado_en            DateTime               @default(now()) @db.Timestamptz(6)
+  /// Se incrementa al cambiar la contraseña; invalida los JWT con otro "sv" (V11).
+  version_sesion       Int                    @default(0)
+  carrera              carrera                @relation(fields: [id_carrera], references: [id_carrera], onUpdate: NoAction, map: "fk_estudiante_carrera")
+  historial            historial_curso[]
+  password_reset_token password_reset_token[]
 
   @@index([id_carrera], map: "ix_estudiante_carrera")
 }
@@ -198,4 +201,19 @@ model curso_carrera {
 
   @@id([id_curso, id_carrera])
   @@index([id_carrera], map: "ix_curso_carrera_carrera")
+}
+
+/// Enlaces de restablecimiento de contraseña (V11). Se guarda solo el SHA-256
+/// del token; las filas no se borran al invalidarse porque cuentan para el
+/// límite de solicitudes por hora.
+model password_reset_token {
+  id_token      Int        @id @default(autoincrement())
+  id_estudiante Int
+  token_hash    String     @unique(map: "uq_password_reset_token_hash") @db.Char(64)
+  expira_en     DateTime   @db.Timestamptz(6)
+  usado_en      DateTime?  @db.Timestamptz(6)
+  creado_en     DateTime   @default(now()) @db.Timestamptz(6)
+  estudiante    estudiante @relation(fields: [id_estudiante], references: [id_estudiante], onDelete: Cascade, onUpdate: NoAction, map: "fk_password_reset_token_estudiante")
+
+  @@index([id_estudiante, creado_en], map: "ix_password_reset_token_estudiante_creado")
 }

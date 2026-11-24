@@ -2,7 +2,8 @@ import { create } from "zustand"
 import type { Estudiante } from "@/types/academico"
 import type { LoginRequest, RegistroRequest } from "@/types/auth"
 import { authService } from "@/services/auth.service"
-import { TOKEN_STORAGE_KEY } from "@/services/api"
+import { toast } from "sonner"
+import { TOKEN_STORAGE_KEY, setUnauthorizedHandler } from "@/services/api"
 import { useCarreraStore } from "@/store/carreraStore"
 
 interface AuthState {
@@ -58,3 +59,13 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
   },
 }))
+
+/**
+ * 401 a mitad de sesión (token vencido, o revocado porque se cambió la
+ * contraseña): se limpia la sesión local y RequireAuth redirige a /login.
+ * El id fijo del toast evita avisos repetidos si llegan varios 401 juntos.
+ */
+setUnauthorizedHandler(() => {
+  useAuthStore.getState().logout()
+  toast("Tu sesión expiró. Iniciá sesión de nuevo.", { id: "sesion-expirada" })
+})

@@ -17,6 +17,12 @@ const TOKEN_EXPIRES_IN = "7d";
 export interface JwtPayload {
   carnet: string;
   carreraSigla: string;
+  /**
+   * estudiante.version_sesion al emitir el token. requireAuth lo compara con
+   * la BD: al cambiar la contraseña la versión sube y los JWT viejos dejan de
+   * valer. Ausente en tokens emitidos antes de V11: cuenta como 0.
+   */
+  sv?: number;
 }
 
 export interface EstudianteAutenticado {
@@ -111,7 +117,11 @@ export async function registrar(datos: {
     throw err;
   }
 
-  const token = firmarToken({ carnet: creado.carnet, carreraSigla: carrera.sigla });
+  const token = firmarToken({
+    carnet: creado.carnet,
+    carreraSigla: carrera.sigla,
+    sv: creado.version_sesion,
+  });
   return { token, estudiante: aEstudianteAutenticado(creado) };
 }
 
@@ -137,7 +147,11 @@ export async function login(datos: {
     throw new CredencialesInvalidasError("Carnet o contraseña incorrectos");
   }
 
-  const token = firmarToken({ carnet: estudiante.carnet, carreraSigla: estudiante.carrera.sigla });
+  const token = firmarToken({
+    carnet: estudiante.carnet,
+    carreraSigla: estudiante.carrera.sigla,
+    sv: estudiante.version_sesion,
+  });
   return { token, estudiante: aEstudianteAutenticado(estudiante) };
 }
 

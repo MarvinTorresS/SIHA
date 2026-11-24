@@ -10,6 +10,7 @@ import {
   EstudianteNoEncontradoError,
 } from "../services/auth.service";
 import { requireAuth } from "../middleware/requireAuth";
+import { validatePassword } from "../services/passwordPolicy";
 
 export const authRouter = Router();
 
@@ -26,8 +27,9 @@ authRouter.post("/auth/registro", async (req: Request, res: Response) => {
     });
     return;
   }
-  if (typeof password !== "string" || password.length < 8) {
-    res.status(400).json({ error: "La contraseña debe tener al menos 8 caracteres" });
+  const passwordError = validatePassword(password);
+  if (passwordError) {
+    res.status(400).json({ error: passwordError });
     return;
   }
 

@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from "@prisma/client";
-import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
+import { hashPassword, verifyPassword } from "./passwordHashing";
 
 const prisma = new PrismaClient();
 
@@ -11,7 +11,6 @@ if (!JWT_SECRET) {
   throw new Error("JWT_SECRET no está definido en las variables de entorno");
 }
 
-const SALT_ROUNDS = 10;
 const TOKEN_EXPIRES_IN = "7d";
 
 /** Payload firmado en el JWT -- carreraSigla evita un JOIN extra en cada request protegido. */
@@ -89,7 +88,7 @@ export async function registrar(datos: {
     );
   }
 
-  const passwordHash = await bcrypt.hash(datos.password, SALT_ROUNDS);
+  const passwordHash = await hashPassword(datos.password);
 
   let creado;
   try {
@@ -133,7 +132,7 @@ export async function login(datos: {
     throw new CredencialesInvalidasError("Carnet o contraseña incorrectos");
   }
 
-  const passwordValida = await bcrypt.compare(datos.password, estudiante.password_hash);
+  const passwordValida = await verifyPassword(datos.password, estudiante.password_hash);
   if (!passwordValida) {
     throw new CredencialesInvalidasError("Carnet o contraseña incorrectos");
   }

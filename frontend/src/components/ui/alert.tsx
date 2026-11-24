@@ -11,6 +11,10 @@ const alertVariants = cva(
         default: "bg-card text-card-foreground",
         destructive:
           "bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 [&>svg]:text-current",
+        // Confirmación (ej. "te enviamos un enlace"): título e ícono en --success,
+        // descripción en el color de texto normal para mantener el contraste.
+        success:
+          "bg-card text-success *:data-[slot=alert-description]:text-foreground [&>svg]:text-current",
       },
     },
     defaultVariants: {

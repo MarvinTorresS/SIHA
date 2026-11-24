@@ -73,3 +73,6 @@ desktop.ini
 # --- Respaldos de base de datos (dumps de produccion, no versionar) ---
 *.dump
 siha_backup.dump
+# --- Correos escritos a disco por FileEmailSender (api/output/emails/) ---
+# Pueden contener enlaces con tokens: nunca versionar.
+api/output/

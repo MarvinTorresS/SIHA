@@ -8,6 +8,8 @@ import { MallaPage } from "@/pages/MallaPage"
 import { MisCursosPage } from "@/pages/MisCursosPage"
 import { LoginPage } from "@/pages/LoginPage"
 import { RegistroPage } from "@/pages/RegistroPage"
+import { ForgotPasswordPage } from "@/pages/ForgotPasswordPage"
+import { ResetPasswordPage } from "@/pages/ResetPasswordPage"
 import { useAuthStore } from "@/store/authStore"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -50,6 +52,9 @@ function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/registro" element={<RegistroPage />} />
+          {/* Públicas: se usan sin sesión (o con una que el reset va a revocar). */}
+          <Route path="/olvide-mi-contrasena" element={<ForgotPasswordPage />} />
+          <Route path="/restablecer-contrasena" element={<ResetPasswordPage />} />
 
           <Route element={<RequireAuth />}>
             <Route element={<AppShell />}>

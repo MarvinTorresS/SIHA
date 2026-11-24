@@ -92,6 +92,13 @@ export function createApp(deps: AppDeps = {}) {
   const logger = deps.logger ?? console;
   const passwordReset = setupPasswordReset(deps, env, logger);
 
+  // Detrás de un proxy, req.ip es la IP del proxy y el rate limit pondría a
+  // todos los clientes en el mismo balde. Con N saltos, Express toma la IP
+  // del cliente de X-Forwarded-For confiando solo en los N proxies propios.
+  if (passwordReset.trustProxyHops !== undefined) {
+    app.set("trust proxy", passwordReset.trustProxyHops);
+  }
+
   const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? "http://localhost:5173")
     .split(",")
     .map((origin) => origin.trim());

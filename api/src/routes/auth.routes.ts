@@ -1,5 +1,6 @@
 import { Router } from "express";
-import type { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
+import { rateLimit } from "express-rate-limit";
 import {
   registrar,
   login,
@@ -11,7 +12,12 @@ import {
 } from "../services/auth.service";
 import { requireAuth } from "../middleware/requireAuth";
 import { validatePassword } from "../services/passwordPolicy";
-import type { PasswordResetService, ServiceLogger } from "../services/passwordReset.service";
+import {
+  InvalidNewPasswordError,
+  InvalidOrExpiredResetTokenError,
+  type PasswordResetService,
+  type ServiceLogger,
+} from "../services/passwordReset.service";
 
 export interface AuthRouterDeps {
   /** null = restablecimiento deshabilitado (falta configuración): 503. */
@@ -108,5 +114,103 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
     }
   });
 
+  // -------------------------------------------------------------------
+  // Restablecimiento de contraseña
+  // -------------------------------------------------------------------
+
+  // Límites por IP generosos a propósito: en el campus muchos estudiantes
+  // salen a internet con la MISMA IP pública (NAT de la red de la UNA), y un
+  // límite estricto bloquearía a todo un laboratorio. La protección real
+  // contra el abuso del correo es el límite por cuenta (3 solicitudes por
+  // hora, en el servicio); esto solo frena ráfagas desde una misma IP.
+  const forgotLimiter = rateLimit({
+    windowMs: 15 * 60_000,
+    limit: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: "Demasiadas solicitudes. Esperá unos minutos y volvé a intentarlo." },
+  });
+  const resetLimiter = rateLimit({
+    windowMs: 15 * 60_000,
+    limit: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: "Demasiados intentos. Esperá unos minutos y volvé a intentarlo." },
+  });
+
+  /**
+   * POST /api/auth/password/forgot
+   * Body: { correo }
+   * Siempre 202 con el mismo mensaje, exista o no el correo. Responde ANTES
+   * de buscar y enviar, para que el tiempo de respuesta tampoco lo revele.
+   */
+  authRouter.post("/auth/password/forgot", noStore, forgotLimiter, (req: Request, res: Response) => {
+    const service = deps.passwordReset;
+    if (!service) {
+      res.status(503).json({ error: PASSWORD_RESET_UNAVAILABLE });
+      return;
+    }
+
+    const correo = (req.body ?? {}).correo;
+    if (typeof correo !== "string") {
+      res.status(400).json({ error: "El correo es requerido" });
+      return;
+    }
+
+    res.status(202).json({ message: FORGOT_PASSWORD_MESSAGE });
+
+    const task = service.requestPasswordReset(correo).catch((err: unknown) => {
+      deps.logger.error(`[restablecimiento] Falló una solicitud: ${describeErrorSafely(err)}`);
+    });
+    deps.onBackgroundTask?.(task);
+  });
+
+  /**
+   * POST /api/auth/password/reset
+   * Body: { token, password }
+   */
+  authRouter.post("/auth/password/reset", noStore, resetLimiter, async (req: Request, res: Response) => {
+    const service = deps.passwordReset;
+    if (!service) {
+      res.status(503).json({ error: PASSWORD_RESET_UNAVAILABLE });
+      return;
+    }
+
+    const { token, password } = req.body ?? {};
+    try {
+      await service.resetPassword(token, password);
+      res.json({ message: "Tu contraseña se actualizó. Iniciá sesión con la nueva." });
+    } catch (err) {
+      if (err instanceof InvalidNewPasswordError || err instanceof InvalidOrExpiredResetTokenError) {
+        res.status(400).json({ error: err.message });
+        return;
+      }
+      deps.logger.error(`[restablecimiento] Falló un cambio de contraseña: ${describeErrorSafely(err)}`);
+      res.status(500).json({ error: "Error interno del servidor" });
+    }
+  });
+
   return authRouter;
+}
+
+export const FORGOT_PASSWORD_MESSAGE =
+  "Si el correo está registrado, te enviamos un enlace para restablecer tu contraseña.";
+export const PASSWORD_RESET_UNAVAILABLE =
+  "El restablecimiento de contraseña no está disponible por ahora.";
+
+/** Ni el enlace ni el token ni las respuestas de restablecimiento se cachean. */
+function noStore(_req: Request, res: Response, next: NextFunction): void {
+  res.set("Cache-Control", "no-store");
+  next();
+}
+
+/**
+ * Solo tipo y código: los mensajes de Prisma incluyen los argumentos de la
+ * consulta (el correo) y no deben llegar a los logs.
+ */
+function describeErrorSafely(err: unknown): string {
+  const name = err instanceof Error ? err.name : typeof err;
+  const code =
+    typeof err === "object" && err !== null && "code" in err ? ` (código ${String(err.code)})` : "";
+  return `${name}${code}`;
 }

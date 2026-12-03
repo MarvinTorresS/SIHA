@@ -91,6 +91,9 @@ interface CalendarioSemanalGridProps {
   secciones: Seccion[]
   /** Solo lo usa Mis Cursos (borrador editable); Mi Horario no pasa nada -- sin conflictos que resaltar en un horario ya confirmado. */
   conflictoPorNrc?: Map<string, ConflictoNrc[]>
+  /** NRC de la sección en vista previa (elegida en una tarjeta pero todavía
+   * sin agregar): se dibuja con borde punteado. Solo Mis Cursos. */
+  previewNrc?: string | null
 }
 
 /**
@@ -103,6 +106,7 @@ interface CalendarioSemanalGridProps {
 export function CalendarioSemanalGrid({
   secciones,
   conflictoPorNrc = new Map(),
+  previewNrc = null,
 }: CalendarioSemanalGridProps) {
   const bloquesPorDia = useMemo(() => {
     const porDia = new Map<string, BloqueRenderizable[]>()
@@ -252,6 +256,7 @@ export function CalendarioSemanalGrid({
                     const area = resolverArea(b.codigoCurso)
                     const chocaCon = conflictoPorNrc.get(b.nrc) ?? []
                     const enConflicto = chocaCon.length > 0
+                    const esPrevia = b.nrc === previewNrc
                     const ancho = 100 / maxCarriles
                     const izquierda = b.lane * ancho
                     // Alto mínimo para que TODA la información entre sin
@@ -268,8 +273,10 @@ export function CalendarioSemanalGrid({
                         className={`absolute rounded-md border px-1.5 py-1.5 text-[11px] leading-tight ${
                           enConflicto
                             ? "border-warning bg-warning-bg text-warning"
-                            : `border-current ${area.badgeClassName}`
-                        }`}
+                            : esPrevia
+                              ? "border-foreground/70 bg-foreground/5 text-foreground"
+                              : `border-current ${area.badgeClassName}`
+                        } ${esPrevia ? "border-dashed border-2" : ""}`}
                         style={{
                           top: b.top,
                           // minHeight, no height fijo: si el profesor
@@ -297,6 +304,9 @@ export function CalendarioSemanalGrid({
                           </span>
                           <span className="font-mono font-semibold">
                             {codigoVisible(b.codigoCurso)}
+                            {esPrevia && (
+                              <span className="ml-1 font-sans font-medium opacity-80">· vista previa</span>
+                            )}
                           </span>
 
                           <BookOpen className="size-3 shrink-0 justify-self-center mt-0.5" />

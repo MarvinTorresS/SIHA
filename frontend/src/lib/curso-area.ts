@@ -21,6 +21,11 @@ export interface AreaConfig {
    * ningún archivo tal cual, JIT no la ve). El punto salía sin color por
    * exactamente esto. */
   dotClassName: string
+  /** Custom property CSS del color del área (ej. "--area-informatica"; su
+   * fondo es la misma con sufijo "-bg"). La usa la exportación a PNG, que
+   * dibuja en un <canvas> y no puede usar clases de Tailwind: lee el valor
+   * real con getComputedStyle, así respeta el tema claro/oscuro activo. */
+  colorVar: string
 }
 
 const AREA_CONFIG: Record<string, AreaConfig> = {
@@ -29,24 +34,28 @@ const AREA_CONFIG: Record<string, AreaConfig> = {
     borderClassName: "border-t-area-matematica",
     badgeClassName: "bg-area-matematica-bg text-area-matematica",
     dotClassName: "bg-area-matematica",
+    colorVar: "--area-matematica",
   },
   EIF: {
     label: "Informática",
     borderClassName: "border-t-area-informatica",
     badgeClassName: "bg-area-informatica-bg text-area-informatica",
     dotClassName: "bg-area-informatica",
+    colorVar: "--area-informatica",
   },
   LIX: {
     label: "Inglés",
     borderClassName: "border-t-area-ingles",
     badgeClassName: "bg-area-ingles-bg text-area-ingles",
     dotClassName: "bg-area-ingles",
+    colorVar: "--area-ingles",
   },
   GEN: {
     label: "Estudios generales",
     borderClassName: "border-t-area-generales",
     badgeClassName: "bg-area-generales-bg text-area-generales",
     dotClassName: "bg-area-generales",
+    colorVar: "--area-generales",
   },
   // Códigos reales de Estudios Generales en Banner (EGF/EGC/EGS/EGA),
   // distintos de los placeholders GEN{n}_{SIGLA} que genera excel_loader.py
@@ -59,30 +68,35 @@ const AREA_CONFIG: Record<string, AreaConfig> = {
     borderClassName: "border-t-area-generales",
     badgeClassName: "bg-area-generales-bg text-area-generales",
     dotClassName: "bg-area-generales",
+    colorVar: "--area-generales",
   },
   EGC: {
     label: "Estudios generales",
     borderClassName: "border-t-area-generales",
     badgeClassName: "bg-area-generales-bg text-area-generales",
     dotClassName: "bg-area-generales",
+    colorVar: "--area-generales",
   },
   EGS: {
     label: "Estudios generales",
     borderClassName: "border-t-area-generales",
     badgeClassName: "bg-area-generales-bg text-area-generales",
     dotClassName: "bg-area-generales",
+    colorVar: "--area-generales",
   },
   EGA: {
     label: "Estudios generales",
     borderClassName: "border-t-area-generales",
     badgeClassName: "bg-area-generales-bg text-area-generales",
     dotClassName: "bg-area-generales",
+    colorVar: "--area-generales",
   },
   OPT: {
     label: "Optativa",
     borderClassName: "border-t-area-optativa",
     badgeClassName: "bg-area-optativa-bg text-area-optativa",
     dotClassName: "bg-area-optativa",
+    colorVar: "--area-optativa",
   },
 }
 
@@ -91,6 +105,7 @@ const AREA_DEFAULT: AreaConfig = {
   borderClassName: "border-t-area-general",
   badgeClassName: "bg-area-general-bg text-area-general",
   dotClassName: "bg-area-general",
+  colorVar: "--area-general",
 }
 
 /** Resuelve el área visual de un curso a partir de su código (ej. "EIF200"). */

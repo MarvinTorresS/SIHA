@@ -23,11 +23,14 @@ export function PrerequisiteLinesOverlay({
   if (!active) return null
 
   return (
-    // z-30: por encima del AccordionTrigger (z-20, ver MallaPage.tsx) a
-    // pedido explícito -- la línea debe verse siempre por delante, aunque
-    // cruce el texto de un header al conectar tarjetas de ciclos distintos.
+    // z-[25]: por encima del encabezado de cada ciclo (AccordionTrigger,
+    // z-20) para que la línea se vea aunque cruce un ciclo, pero POR
+    // DEBAJO del header de la app (z-30) y de la barra inferior (z-40).
+    // Antes era z-30: empataba con el header y, con z-index iguales, gana
+    // el que aparece después en el DOM (este SVG) → la línea de un curso
+    // fuera de pantalla se dibujaba encima del header.
     <svg
-      className="pointer-events-none absolute inset-0 z-30 h-full w-full overflow-visible"
+      className="pointer-events-none absolute inset-0 z-[25] h-full w-full overflow-visible"
       aria-hidden="true"
     >
       <defs>

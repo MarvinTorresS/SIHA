@@ -22,3 +22,14 @@ export interface Seccion {
   profesor: string
   horarios: BloqueHorario[]
 }
+
+/** Lo mínimo de un curso matriculado para su tarjeta
+ * (CursosMatriculadosGrid). Lo cumple Seccion (Mi Horario) y lo arma el
+ * Dashboard desde CursoConProgreso. */
+export interface CursoMatriculadoItem extends Pick<Seccion, "nrc" | "codigoCurso" | "titulo" | "creditos" | "horarios"> {
+  profesor: string | null
+  /** Línea extra opcional ("Matriculado en Ciclo III 2026"). */
+  nota?: string | null
+  /** Matriculado pero sin sección asignada todavía (Dashboard). */
+  sinSeccion?: boolean
+}

@@ -35,7 +35,7 @@ export function AppShell() {
 
       {/* pb-16: dejar espacio para que BottomNav (fixed) no tape el
           final del contenido en mobile. */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden pb-16 md:pb-0">
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-clip pb-16 md:pb-0">
         <Outlet />
       </div>
 

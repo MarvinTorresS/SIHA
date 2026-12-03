@@ -18,6 +18,13 @@ interface HorarioState {
   conflictos: ConflictoHorario[]
   isValidando: boolean
   errorValidacion: string | null
+  /** Sección que el estudiante está comparando en la tarjeta de un curso,
+   * todavía SIN agregar al borrador. Estado puramente de UI: no se valida
+   * en el backend, no se persiste y no cuenta para confirmar matrícula.
+   * Vive en el store (y no en la tarjeta) porque la dibujan componentes
+   * que no se conocen entre sí: la tarjeta que la elige y la semana
+   * (compacta en mobile, grande en desktop) que la muestra punteada. */
+  previewSection: Seccion | null
 
   // --- Acciones ---
   /** Cambia el período activo del store: guarda el borrador actual bajo
@@ -33,6 +40,7 @@ interface HorarioState {
    * manuales o se duplicarían en el calendario. */
   limpiarSeccionesManuales: () => void
   validar: () => Promise<void>
+  setPreviewSection: (seccion: Seccion | null) => void
   reset: () => void
 
   // --- Selectores ---
@@ -52,6 +60,7 @@ export const useHorarioStore = create<HorarioState>((set, get) => ({
   conflictos: [],
   isValidando: false,
   errorValidacion: null,
+  previewSection: null,
 
   // --- Acciones ---
   setPeriodo: (periodo: string) => {
@@ -71,6 +80,7 @@ export const useHorarioStore = create<HorarioState>((set, get) => ({
       conflictos: [],
       isValidando: false,
       errorValidacion: null,
+      previewSection: null,
     })
     get().validar()
   },
@@ -103,7 +113,8 @@ export const useHorarioStore = create<HorarioState>((set, get) => ({
     const actuales = get().seccionesManuales
     if (actuales.some((s) => s.nrc === seccion.nrc)) return
 
-    set({ seccionesManuales: [...actuales, seccion] })
+    // Al agregarla deja de ser "vista previa": ya es parte del borrador.
+    set({ seccionesManuales: [...actuales, seccion], previewSection: null })
     await get().validar()
   },
 
@@ -120,6 +131,7 @@ export const useHorarioStore = create<HorarioState>((set, get) => ({
         .seccionesManuales
         .filter((s) => s.nrc !== nrcAnterior)
         .concat(nuevaSeccion),
+      previewSection: null,
     })
     await get().validar()
   },
@@ -158,6 +170,8 @@ export const useHorarioStore = create<HorarioState>((set, get) => ({
     }
   },
 
+  setPreviewSection: (seccion: Seccion | null) => set({ previewSection: seccion }),
+
   reset: () =>
     set({
       periodo: null,
@@ -167,6 +181,7 @@ export const useHorarioStore = create<HorarioState>((set, get) => ({
       conflictos: [],
       isValidando: false,
       errorValidacion: null,
+      previewSection: null,
     }),
 
   // --- Selectores ---

@@ -27,13 +27,22 @@ export function AvanceResumen({ porcentaje, metricas }: { porcentaje: number; me
         <Progress value={porcentaje} className="h-2.5 bg-muted [&>div]:bg-success" />
       </div>
 
-      {/* Métricas agrupadas: se leen como un solo bloque (proximidad). */}
-      <dl className="flex items-center divide-x divide-border text-sm">
+      {/* Métricas agrupadas: se leen como un solo bloque (proximidad).
+          Celular: grilla de columnas iguales a todo el ancho, y cada columna
+          puede partir su etiqueta en dos líneas — así nunca se sale de la
+          tarjeta, aunque la letra del sistema esté agrandada. Desde sm:
+          en fila, al lado de la barra, como antes. */}
+      <dl
+        className="grid w-full divide-x divide-border text-sm sm:flex sm:w-auto sm:items-center"
+        style={{ gridTemplateColumns: `repeat(${metricas.length}, minmax(0, 1fr))` }}
+      >
         {metricas.map((m) => (
           // flex-col-reverse: en el HTML va <dt> antes que <dd> (lo correcto
           // para lectores de pantalla); visualmente el número queda arriba.
-          <div key={m.etiqueta} className="flex flex-col-reverse px-4 first:pl-0 last:pr-0">
-            <dt className="text-xs text-muted-foreground">{m.etiqueta}</dt>
+          // justify-end (en columna invertida = arriba): si una etiqueta
+          // ocupa 2 líneas y otra 1, los números siguen alineados.
+          <div key={m.etiqueta} className="flex min-w-0 flex-col-reverse justify-end px-3 first:pl-0 last:pr-0 sm:px-4">
+            <dt className="text-xs break-words text-muted-foreground">{m.etiqueta}</dt>
             <dd className="font-semibold tabular-nums">{m.valor}</dd>
           </div>
         ))}

@@ -34,9 +34,17 @@ export function CicloSection({ semestre, onMarcarCiclo, marcandoCiclo, children 
     >
       {/* relative z-20 bg-card: debe quedar ENCIMA del <svg> de líneas de
           prerrequisitos (z-10); un elemento no posicionado nunca le gana. */}
-      <AccordionTrigger className="relative z-20 gap-3 bg-card hover:no-underline">
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="truncate font-semibold">{semestre.cicloNombre}</span>
+      {/* Responsivo en cualquier ancho y tamaño de letra del sistema:
+          - min-w-0 (también en el Trigger base de ui/accordion): sin él, el
+            botón no se encoge por debajo del ancho de su contenido y el
+            encabezado se sale de la tarjeta.
+          - El título PUEDE partirse en dos líneas en vez de cortarse con
+            "…": cortado, "Segundo Año - I…" y "Segundo Año - II…" se ven
+            iguales.
+          - flex-wrap: si no cabe, "Completo" baja debajo del título. */}
+      <AccordionTrigger className="relative z-20 items-center gap-3 bg-card hover:no-underline">
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 font-semibold leading-snug">{semestre.cicloNombre}</span>
           {completo ? (
             <span className="flex shrink-0 items-center gap-1 rounded-full bg-success-bg px-2 py-0.5 text-[11px] font-semibold text-success">
               <CheckCircle2 className="size-3" />

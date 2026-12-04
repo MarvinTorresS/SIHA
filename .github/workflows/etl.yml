@@ -119,6 +119,19 @@ jobs:
           path: data-extractor/logs/
           retention-days: 14
 
+      # Siempre (también en verde): qué secciones se cargaron u omitieron
+      # y por qué, cursos ofertados fuera de la malla (optativas sin
+      # catálogo, códigos distintos al Excel) y programas de Banner sin
+      # carrera en SIHA. Solo códigos de curso/programa y NRC.
+      - name: Subir reporte de extracción
+        if: ${{ always() && github.event.inputs.solo_verificar_bd != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: etl-reporte-banner
+          path: data-extractor/output/raw/banner_report_*.json
+          if-no-files-found: ignore
+          retention-days: 14
+
       # Paso aparte: si falla el envío, este paso queda rojo y el del ETL
       # sigue verde. Lee output/run_summary.json; si no existe, avisa que
       # el ETL murió antes de generarlo. Escribe en $GITHUB_STEP_SUMMARY.

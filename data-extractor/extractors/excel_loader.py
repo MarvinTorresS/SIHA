@@ -231,6 +231,23 @@ def _split_tokens(valor) -> list[str]:
     return [t.strip() for t in str(valor).split(",") if t.strip()]
 
 
+# Código de curso escrito con espacios en medio (ej. "LIX 410", "ETA 102 O").
+CODIGO_CON_ESPACIOS_RE = re.compile(r"^[A-Za-z]{3}\s*\d{3}\s*[A-Za-z]?$")
+
+
+def _normalizar_codigo(token: str) -> str:
+    """
+    'lix 410' → 'LIX410'. Solo quita espacios si el token TIENE forma de
+    código (3 letras + 3 dígitos + sufijo opcional): Administración tenía
+    "LIX 410" como requisito de LIX411, no calzaba con ningún curso y el
+    prerrequisito se perdía en silencio (3/dic/2026).
+    """
+    texto = token.strip().upper()
+    if CODIGO_CON_ESPACIOS_RE.match(texto):
+        return re.sub(r"\s+", "", texto)
+    return texto
+
+
 def _resolver_prerreq_tokens(tokens: list[str], nombre_a_codigo: dict[str, str]) -> list[str]:
     """
     Cada token puede ser un código de curso real, o (caso Administración
@@ -241,8 +258,26 @@ def _resolver_prerreq_tokens(tokens: list[str], nombre_a_codigo: dict[str, str])
     resueltos = []
     for tok in tokens:
         clave = _normalizar_texto(tok)
-        resueltos.append(nombre_a_codigo.get(clave, tok.strip().upper()))
+        resueltos.append(nombre_a_codigo.get(clave, _normalizar_codigo(tok)))
     return resueltos
+
+
+def _validar_requisitos(cursos: list["CursoMallaExcel"], nombre_hoja: str) -> int:
+    """
+    WARNING por cada requisito o correquisito que no es un código de la
+    misma hoja. populate_db descarta esos requisitos sin avisar (no hay
+    curso al cual apuntar), así que es aquí donde hay que verlos.
+    Devuelve cuántos encontró.
+    """
+    codigos = {c.codigo for c in cursos}
+    huerfanos = 0
+    for c in cursos:
+        for campo, requisitos in (("requisito", c.prerequisitos), ("correquisito", c.correquisitos)):
+            for req in requisitos:
+                if req not in codigos:
+                    huerfanos += 1
+                    log.warning(f"  ⚠ {nombre_hoja}: {c.codigo} tiene {campo} '{req}', que no es un curso de esta malla")
+    return huerfanos
 
 
 def _procesar_requisitos(valor, nombre_a_codigo: dict[str, str]) -> tuple[list[str], dict | None]:
@@ -382,6 +417,7 @@ def cargar_todas_las_carreras(ruta_excel: Path) -> list[CursoMallaExcel]:
         nombre_carrera = CARRERAS_CAMPUS_COTO.get(sigla, nombre_hoja)
         log.info(f"▶ {nombre_hoja} [{sigla}]")
         cursos = _cargar_hoja(wb[nombre_hoja], sigla, nombre_carrera)
+        _validar_requisitos(cursos, nombre_hoja)
         log.info(f"  ✓ {len(cursos)} cursos")
         todos.extend(cursos)
 

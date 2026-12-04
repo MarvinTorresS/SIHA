@@ -433,3 +433,37 @@ class TestCargaArchivoReal:
         opt_generados = [c for c in cursos if c.codigo.split("_")[0].startswith("OPT") and "_" in c.codigo]
         assert opt_generados, "no se generó ninguna optativa namespaced"
         assert all(c.es_optativo for c in opt_generados)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Requisitos con el código mal escrito (Administración: "LIX 410", 3/dic/2026)
+# ──────────────────────────────────────────────────────────────────────────────
+
+class TestCodigosDeRequisitos:
+    def test_codigo_con_espacio_se_normaliza(self):
+        from extractors.excel_loader import _normalizar_codigo
+        assert _normalizar_codigo("LIX 410") == "LIX410"
+        assert _normalizar_codigo(" eta 102 o ") == "ETA102O"
+
+    def test_texto_que_no_es_codigo_no_se_toca(self):
+        from extractors.excel_loader import _normalizar_codigo
+        assert _normalizar_codigo("Optativa I") == "OPTATIVA I"
+
+    def test_requisito_inexistente_se_reporta(self, caplog):
+        import logging
+        from extractors.excel_loader import CursoMallaExcel, _validar_requisitos
+        cursos = [
+            CursoMallaExcel("LIX410", "Idioma I", 3, "1 2", "", "adm", "Adm"),
+            CursoMallaExcel("LIX411", "Idioma II", 3, "2 1", "", "adm", "Adm", prerequisitos=["LIX401"]),
+        ]
+        with caplog.at_level(logging.WARNING):
+            assert _validar_requisitos(cursos, "Administración") == 1
+        assert "LIX411 tiene requisito 'LIX401'" in caplog.text
+
+    def test_excel_real_no_tiene_requisitos_huerfanos(self):
+        from extractors.excel_loader import _cargar_hoja, _validar_requisitos, SHEET_TO_SIGLA
+        import openpyxl
+        from config import BASE_DIR
+        wb = openpyxl.load_workbook(BASE_DIR / "input" / "PLANES_DE_ESTUDIO.xlsx", data_only=True)
+        for hoja, sigla in SHEET_TO_SIGLA.items():
+            assert _validar_requisitos(_cargar_hoja(wb[hoja], sigla, hoja), hoja) == 0, hoja

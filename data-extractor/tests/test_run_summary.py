@@ -368,12 +368,12 @@ def _section(nrc, course="TST100", title="Curso de prueba", schedules=None):
             {"day": "Lunes", "start": "08:00", "end": "09:40", "classroom": "A1"}
         ],
         "start_date": "07/20/2099", "end_date": "11/14/2099", "is_general": False,
-        "metadata": {"banner_program": "isi"},
+        "metadata": {"banner_program": "isi", "banner_programs": ["isi"], "program_restricted": True},
     }
 
 
 def _load(conn, term, sections):
-    extraction = {"isi": {"sections": sections, "failed_codes": []}}
+    extraction = {"sections": sections, "complete": True, "problems": []}
     period_id = populate_db._insert_term(conn, term)
     populate_db._load_term_sections(conn, period_id, term, extraction)
 

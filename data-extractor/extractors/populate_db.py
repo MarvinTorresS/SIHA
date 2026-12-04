@@ -8,7 +8,7 @@ Flujo (multi-período, orquestado por run_etl.py):
      prerequisitos de rango de ciclos (syllabi_normalized.json).
   B. Por cada período, en su propia transacción -- load_term():
      periodo (nace activo=false), secciones + profesores + horarios desde
-     Banner, marca 'agotada' por (período, carrera), cursos de generales
+     Banner, marca 'agotada' por período (solo con extracción completa), cursos de generales
      y MERGE seccion.id_curso.
   C. Una vez al final -- apply_active_rule(): periodo.activo según la regla
      única de extractors/terms.decide_active.
@@ -36,10 +36,9 @@ Nota de diseño (créditos):
 import json
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from datetime import date, datetime
-from collections import defaultdict
 
 import psycopg2
 from psycopg2.extras import execute_values, RealDictCursor
@@ -498,17 +497,16 @@ def _insert_cycle_range_prerequisites(conn, course_map: dict[str, int]):
 # ──────────────────────────────────────────────────────────────────────────────
 
 @dataclass
-class ProgramLoadStats:
-    """Resultado de cargar una carrera de un período."""
+class TermLoadStats:
+    """
+    Resultado de cargar un período. Ya no se desglosa por carrera: desde
+    la búsqueda por campus una sección puede ser de varias carreras a la
+    vez, así que "cuántas cargó ISI" dejó de ser una partición.
+    """
+    term: str
     loaded: int = 0
     marked_exhausted: int = 0
     skipped_exhausted_reason: str | None = None
-
-
-@dataclass
-class TermLoadStats:
-    term: str
-    by_program: dict[str, ProgramLoadStats] = field(default_factory=dict)
     dates_valid: int = 0
     dates_invalid: int = 0
     dates_missing: int = 0
@@ -518,7 +516,7 @@ class TermLoadStats:
 
     @property
     def total(self) -> int:
-        return sum(p.loaded for p in self.by_program.values())
+        return self.loaded
 
 
 def _upsert_teacher(cur, sec: dict) -> int | None:
@@ -553,6 +551,10 @@ def _upsert_section(cur, sec: dict, period_id: int, dates: SectionDates, update_
       apuntando al viejo -- mejor que no pase en silencio.
     - fechas, cuando update_dates es False (fechas inválidas, faltantes o
       período bloqueado por el umbral): se conservan las que ya había.
+    - metadata, cuando getRestrictions falló para ese NRC
+      (metadata.restrictions_error): se conserva la de la BD, que sí sabe
+      a qué carreras pertenece la sección. Pisarla con una lista vacía la
+      escondería de todas las carreras por un error de red.
     """
     nrc = sec["crn"]
     cur.execute(
@@ -575,7 +577,10 @@ def _upsert_section(cur, sec: dict, period_id: int, dates: SectionDates, update_
             estado_oferta = 'activa',
             fecha_inicio = CASE WHEN %s THEN EXCLUDED.fecha_inicio ELSE seccion.fecha_inicio END,
             fecha_fin = CASE WHEN %s THEN EXCLUDED.fecha_fin ELSE seccion.fecha_fin END,
-            metadata = EXCLUDED.metadata,
+            metadata = CASE
+                WHEN (EXCLUDED.metadata->>'restrictions_error') = 'true' THEN seccion.metadata
+                ELSE EXCLUDED.metadata
+            END,
             actualizado_en = now()
         RETURNING id_seccion
         """,
@@ -636,71 +641,72 @@ def _replace_schedule(cur, section_id: int, sec: dict) -> None:
     )
 
 
-def _mark_exhausted(cur, period_id: int, program: str, vigentes: set[str]) -> int:
+def _mark_exhausted(cur, period_id: int, vigentes: set[str]) -> int:
     """
-    Marca 'agotada' las secciones de (período, carrera) que esta corrida no
-    trajo. Acotado por id_periodo Y banner_program: el mismo NRC puede ser
-    otra sección en otro período, y una carrera que falló o vino vacía no
-    debe arrastrar a las demás. Nunca se borran (ver V2).
+    Marca 'agotada' las secciones del período que esta corrida no trajo.
+    Acotado por id_periodo (el mismo NRC puede ser otra sección en otro
+    período). Nunca se borran (ver V2).
+
+    Antes se acotaba también por carrera (metadata->>'banner_program'),
+    porque cada carrera se extraía por separado. Desde la búsqueda por
+    campus el período se extrae de una sola vez, y una sección puede ser
+    de varias carreras: lo que decide es si el NRC sigue en Banner, no
+    de quién es. Solo se llama con una extracción completa.
     """
     cur.execute(
         """
         UPDATE seccion SET estado_oferta = 'agotada', actualizado_en = now()
         WHERE id_periodo = %s
-          AND metadata->>'banner_program' = %s
           AND estado_oferta <> 'agotada'
           AND NOT (nrc = ANY(%s))
         RETURNING nrc
         """,
-        (period_id, program, list(vigentes)),
+        (period_id, list(vigentes)),
     )
     return len(cur.fetchall())
 
 
-def _count_program_sections(cur, period_id: int, program: str) -> int:
-    cur.execute(
-        "SELECT count(*) FROM seccion WHERE id_periodo = %s AND metadata->>'banner_program' = %s",
-        (period_id, program),
-    )
+def _count_term_sections(cur, period_id: int) -> int:
+    cur.execute("SELECT count(*) FROM seccion WHERE id_periodo = %s", (period_id,))
     return cur.fetchone()[0]
 
 
-def _load_term_sections(conn, period_id: int, term: str, extraction: dict[str, dict]) -> TermLoadStats:
+def _load_term_sections(conn, period_id: int, term: str, extraction: dict) -> TermLoadStats:
     """
-    Carga las secciones de un período, carrera por carrera.
+    Carga las secciones de un período.
 
-    extraction: {carrera: {"sections": [...], "failed_codes": [...]}}
+    extraction: {"sections": [...], "complete": bool, "problems": [...]}
     (ver banner_connector.extract_term).
 
-    Regla de 0 secciones (por carrera): si Banner trajo 0 secciones para una
-    carrera que en la BD SÍ tiene secciones de este período, no se marca
-    'agotada' nada de esa carrera + WARNING -- un Banner caído o vacío no
-    debe vaciar la oferta. Lo mismo si algún código de la carrera falló en
-    la extracción (resultado incompleto). periodo.activo tampoco cambia por
-    esto (ver decide_active).
+    Cuándo NO se marca 'agotada' nada (+ WARNING):
+    - complete=False: la búsqueda falló o trajo menos filas que totalCount;
+      que un NRC falte no prueba que desapareció.
+    - 0 secciones cuando la BD sí tiene secciones del período: un Banner
+      caído o vacío no debe vaciar la oferta.
+    periodo.activo tampoco cambia por esto (ver decide_active).
     """
     stats = TermLoadStats(term)
+    sections = extraction.get("sections") or []
 
     # Fechas: se validan TODAS antes de escribir nada, para decidir el
     # umbral del período completo.
     dates_by_nrc: dict[str, SectionDates] = {}
-    for data in extraction.values():
-        for sec in data.get("sections") or []:
-            dates = _validate_section_dates(sec, term)
-            dates_by_nrc[sec["crn"]] = dates
-            if dates.valid:
-                stats.dates_valid += 1
-            elif dates.missing:
-                stats.dates_missing += 1
-                # Esperada: es un dato de Banner, no un fallo del ETL. El caso
-                # sistémico (el parser falla en muchas) lo cubre el umbral.
-                log.warning(
-                    f"  ⚠ NRC {sec['crn']}: Banner no trae fechas, se conservan las existentes",
-                    extra=EXPECTED_WARNING,
-                )
-            else:
-                stats.dates_invalid += 1
-                log.warning(f"  ⚠ NRC {sec['crn']}: {dates.problem}, se conservan las fechas existentes")
+    for sec in sections:
+        dates = _validate_section_dates(sec, term)
+        dates_by_nrc[sec["crn"]] = dates
+        if dates.valid:
+            stats.dates_valid += 1
+        elif dates.missing:
+            stats.dates_missing += 1
+            # Esperada: es un dato de Banner, no un fallo del ETL. El caso
+            # sistémico (el parser falla en muchas) lo cubre el umbral.
+            log.warning(
+                f"  ⚠ NRC {sec['crn']}: Banner no trae fechas, se conservan las existentes",
+                extra=EXPECTED_WARNING,
+            )
+        else:
+            stats.dates_invalid += 1
+            log.warning(f"  ⚠ NRC {sec['crn']}: {dates.problem}, se conservan las fechas existentes")
 
     total = len(dates_by_nrc)
     if total and stats.dates_invalid / total > DATE_INVALID_THRESHOLD:
@@ -716,38 +722,28 @@ def _load_term_sections(conn, period_id: int, term: str, extraction: dict[str, d
     )
 
     with conn.cursor() as cur:
-        for program, data in extraction.items():
-            sections = data.get("sections") or []
-            failed = data.get("failed_codes") or []
-            pstats = ProgramLoadStats()
-            stats.by_program[program] = pstats
-
-            for sec in sections:
-                dates = dates_by_nrc[sec["crn"]]
-                section_id = _upsert_section(
-                    cur, sec, period_id, dates, update_dates=dates.valid and not stats.dates_blocked
-                )
-                _replace_schedule(cur, section_id, sec)
-                pstats.loaded += 1
-
-            if failed:
-                pstats.skipped_exhausted_reason = f"{len(failed)} códigos fallaron: {', '.join(failed)}"
-            elif not sections and _count_program_sections(cur, period_id, program) > 0:
-                pstats.skipped_exhausted_reason = "Banner devolvió 0 secciones y la BD sí tiene"
-
-            if pstats.skipped_exhausted_reason:
-                log.warning(
-                    f"  ⚠ {term}/{program}: no se marca 'agotada' "
-                    f"({pstats.skipped_exhausted_reason})"
-                )
-            else:
-                pstats.marked_exhausted = _mark_exhausted(
-                    cur, period_id, program, {sec["crn"] for sec in sections}
-                )
-            log.info(
-                f"  {term}/{program}: {pstats.loaded} secciones cargadas, "
-                f"{pstats.marked_exhausted} marcadas 'agotada'"
+        for sec in sections:
+            dates = dates_by_nrc[sec["crn"]]
+            section_id = _upsert_section(
+                cur, sec, period_id, dates, update_dates=dates.valid and not stats.dates_blocked
             )
+            _replace_schedule(cur, section_id, sec)
+            stats.loaded += 1
+
+        if not extraction.get("complete", False):
+            problems = "; ".join(extraction.get("problems") or []) or "sin detalle"
+            stats.skipped_exhausted_reason = f"extracción incompleta ({problems})"
+        elif not sections and _count_term_sections(cur, period_id) > 0:
+            stats.skipped_exhausted_reason = "Banner devolvió 0 secciones y la BD sí tiene"
+
+        if stats.skipped_exhausted_reason:
+            log.warning(f"  ⚠ {term}: no se marca 'agotada' ({stats.skipped_exhausted_reason})")
+        else:
+            stats.marked_exhausted = _mark_exhausted(cur, period_id, {sec["crn"] for sec in sections})
+        log.info(
+            f"  {term}: {stats.loaded} secciones cargadas, "
+            f"{stats.marked_exhausted} marcadas 'agotada'"
+        )
     return stats
 
 
@@ -1020,19 +1016,26 @@ def apply_active_rule(
     return decisions
 
 
-def _read_term_files() -> dict[str, dict[str, dict]]:
+def _read_term_files() -> dict[str, dict]:
     """
-    {periodo: {carrera: {"sections": [...], "failed_codes": []}}} desde
-    output/raw/banner_{carrera}_{periodo}.json, para la ejecución standalone.
+    {periodo: {"sections": [...], "complete": True, "problems": []}} desde
+    output/raw/banner_{periodo}.json, para la ejecución standalone.
+
+    complete=True porque el archivo es la foto completa que dejó una
+    extracción (extract_term lo escribe siempre). Si esa extracción fue
+    incompleta, su banner_report_{periodo}.json lo dice ("completa": false):
+    en ese caso no correr el standalone, o se marcarán 'agotada' secciones
+    que solo faltaron por el fallo. Los banner_{carrera}_{periodo}.json del
+    formato anterior se ignoran.
     """
-    by_term: dict[str, dict[str, dict]] = defaultdict(dict)
-    for file in sorted(OUTPUT_RAW_DIR.glob("banner_*_*.json")):
-        m = re.fullmatch(r"banner_(\w+?)_(\d{6})\.json", file.name)
+    by_term: dict[str, dict] = {}
+    for file in sorted(OUTPUT_RAW_DIR.glob("banner_*.json")):
+        m = re.fullmatch(r"banner_(\d{6})\.json", file.name)
         if not m:
             continue
         with open(file, encoding="utf-8") as f:
-            by_term[m.group(2)][m.group(1)] = {"sections": json.load(f), "failed_codes": []}
-    return dict(by_term)
+            by_term[m.group(1)] = {"sections": json.load(f), "complete": True, "problems": []}
+    return by_term
 
 
 def run():

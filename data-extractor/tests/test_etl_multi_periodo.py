@@ -493,3 +493,51 @@ def test_apply_active_rule_respeta_fechas_no_confiables(conn):
     populate_db.apply_active_rule(conn, estado, date(2099, 3, 1), untrusted_dates={"209910"})
     assert _rows(conn, "SELECT activo FROM periodo WHERE codigo = '209910'") == [(True,)]
 
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# curso_carrera sigue al Excel (corrección MAT007 → MAT003, 3/dic/2026)
+# ──────────────────────────────────────────────────────────────────────────────
+
+def _course(conn, code):
+    return _rows(conn, """
+        INSERT INTO curso (codigo, nombre, creditos) VALUES (%s, 'Cálculo II', 4)
+        ON CONFLICT (codigo) DO UPDATE SET nombre = EXCLUDED.nombre RETURNING id_curso
+    """, (code,))[0][0]
+
+
+def test_codigo_que_sale_del_excel_sale_de_la_malla(conn, caplog):
+    careers = populate_db._insert_careers(conn)
+    old, new = _course(conn, "TST007"), _course(conn, "TST003")
+    _rows(conn, """
+        INSERT INTO curso_carrera (id_curso, id_carrera, ciclo_id) VALUES (%s, %s, '2 1'), (%s, %s, '2 1')
+        RETURNING 1
+    """, (old, careers["topo"], old, careers["isi"]))
+    # Un estudiante de topo con el código viejo aprobado.
+    _rows(conn, """
+        INSERT INTO estudiante (carnet, nombre, correo, id_carrera, password_hash)
+        VALUES ('TST-TOPO', 'Prueba', 'tst.topo@example.com', %s, 'x') RETURNING 1
+    """, (careers["topo"],))
+    _rows(conn, """
+        INSERT INTO historial_curso (id_estudiante, id_curso, estado)
+        SELECT id_estudiante, %s, 'aprobado' FROM estudiante WHERE carnet = 'TST-TOPO' RETURNING 1
+    """, (old,))
+
+    # El Excel ahora dice TST003 en topo; isi conserva TST007.
+    with caplog.at_level(logging.WARNING):
+        populate_db._remove_stale_course_careers(
+            conn, [(new, careers["topo"], "2 1", ""), (old, careers["isi"], "2 1", "")], careers
+        )
+
+    pairs = set(_rows(conn, "SELECT id_curso, id_carrera FROM curso_carrera WHERE id_curso IN (%s, %s)", (old, new)))
+    assert (old, careers["topo"]) not in pairs
+    assert (old, careers["isi"]) in pairs
+    assert "TST007 salió de la malla de topo y 1 fila(s) de historial" in caplog.text
+
+
+def test_excel_vacio_no_vacia_las_mallas(conn):
+    careers = populate_db._insert_careers(conn)
+    course = _course(conn, "TST007")
+    _rows(conn, "INSERT INTO curso_carrera (id_curso, id_carrera) VALUES (%s, %s) RETURNING 1", (course, careers["topo"]))
+    populate_db._remove_stale_course_careers(conn, [], careers)
+    assert _rows(conn, "SELECT count(*) FROM curso_carrera WHERE id_curso = %s", (course,)) == [(1,)]

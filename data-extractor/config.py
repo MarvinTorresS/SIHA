@@ -86,22 +86,20 @@ CAMPUS_COTO_FILTER_TEXT = "Campus Coto"
 # BA-ADMINI / BA-INGLES confirmados el 11/jul/2026 con getRestrictions
 # real (CRN 51371/ETA400 y CRN 50927/LLH401, Campus Coto, ciclo 202620).
 #
-# LI-TOPOGR (Lic Topografía y Geodesia) visto el 3/dic/2026 en las
-# restricciones de MAT003 "Cálculo II" (NRC 41767, 202710), junto a
-# BA-TOPOGR. Se mapea a "topo": si una sección SOLO admite LI-TOPOGR y su
-# curso no está en la malla, igual queda fuera de la oferta (la API solo
-# muestra cursos de curso_carrera), así que el mapeo no puede colar cursos
-# ajenos; y si el curso sí está en la malla, el estudiante debe verlo.
-#
 # Una sección puede admitir VARIAS carreras (ej. LIX410 NRC 41663 admite
 # BA-ADMINI, BA-PLANIF, BA-TECOMCD y BA-TOPOGR): se asigna a TODAS las que
 # estén en este mapa, nunca solo a la primera. Los códigos que no estén
-# aquí (ej. BA-PLANIF, DI-INFORM) se ignoran y se reportan en
-# output/raw/banner_report_{periodo}.json para decidir si mapearlos.
+# aquí se ignoran y se reportan en output/raw/banner_report_{periodo}.json.
+#
+# Solo bachilleratos (BA-*): es el alcance de las mallas de SIHA. En 202710
+# (corrida real del 3/dic/2026) las licenciaturas LI-ADMINI, LI-INFORM,
+# LI-ENINGLE y LI-TOPOGR solo aparecen (a) junto al BA-* de su carrera,
+# que ya la asigna, o (b) solas en cursos de Nivel V que no están en
+# ninguna malla (ETA500-509, SBC500-503). Mapearlas no agregaba nada y
+# llenaba el reporte de "fuera de malla".
 BANNER_PROGRAM_TO_CARRERA: dict[str, str] = {
     "BA-INFORM":  "isi",
     "BA-TOPOGR":  "topo",
-    "LI-TOPOGR":  "topo",
     "BA-TECOMCD": "itecad",
     "BA-ADMINI":  "adm",
     "BA-INGLES":  "ingles",

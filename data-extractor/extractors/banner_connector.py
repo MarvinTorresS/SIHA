@@ -717,6 +717,33 @@ class _ReportBuilder:
         }
 
 
+def _search_campus_with_retry(term: str, session_factory) -> tuple["BannerSession", SearchResult]:
+    """
+    Búsqueda por campus con UN reintento en sesión nueva si Banner devuelve
+    0 secciones. Devuelve la sesión abierta (se reutiliza para
+    getRestrictions) y el resultado; el llamador cierra la sesión.
+    """
+    sess = session_factory(term)
+    try:
+        sess.login()
+        result = sess.search_campus()
+    except Exception:
+        sess.close()
+        raise
+    if result.total_count > 0:
+        return sess, result
+
+    log.warning(f"  ⚠ {term}: Banner devolvió 0 secciones de Coto; se reintenta con una sesión nueva")
+    sess.close()
+    sess = session_factory(term)
+    try:
+        sess.login()
+        return sess, sess.search_campus()
+    except Exception:
+        sess.close()
+        raise
+
+
 def extract_term(term: str, session_factory=BannerSession) -> dict:
     """
     Extrae TODAS las secciones del Campus Coto de un período y decide a qué
@@ -748,16 +775,21 @@ def extract_term(term: str, session_factory=BannerSession) -> dict:
     complete = True
     total_count = 0
 
-    sess = session_factory(term)
     try:
-        sess.login()
-        try:
-            result = sess.search_campus()
-        except Exception as e:
-            log.warning(f"  ⚠ {term}: búsqueda por campus falló: {e}")
-            return _finish(term, [], False, [f"búsqueda por campus falló: {e}"], report, 0)
+        sess, result = _search_campus_with_retry(term, session_factory)
+    except Exception as e:
+        log.warning(f"  ⚠ {term}: búsqueda por campus falló: {e}")
+        return _finish(term, [], False, [f"búsqueda por campus falló: {e}"], report, 0)
 
+    try:
         total_count = result.total_count
+        if total_count == 0:
+            # Un período solo llega aquí si el descubrimiento ya contó
+            # secciones de Coto (terms.count_coto_sections > 0). Un 0 ahora
+            # es Banner fallando, no un campus vacío: visto el 3/dic/2026,
+            # 0 a las 22:14 y 125 a las 22:21 con la misma consulta.
+            complete = False
+            problems.append("Banner devolvió 0 secciones de Coto dos veces seguidas")
         rows = [r for r in result.rows if CAMPUS_COTO_FILTER_TEXT in (r.get("campusDescription") or "")]
         unique: dict[str, dict] = {}
         for row in rows:

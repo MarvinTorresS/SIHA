@@ -115,8 +115,10 @@ class TestResolveScope:
     def test_mat005_ya_no_es_solo_de_isi(self):
         assert resolve_scope(ProgramRestriction(("BA-INFORM", "BA-TOPOGR"))).programs == ("isi", "topo")
 
-    def test_li_topogr_cuenta_como_topografia(self):
-        assert resolve_scope(ProgramRestriction(("BA-TOPOGR", "LI-TOPOGR"))).programs == ("topo",)
+    def test_licenciatura_no_es_carrera_de_siha_pero_el_ba_si(self):
+        # MAT003 NRC 41767 admite BA-TOPOGR y LI-TOPOGR: queda para topo por el BA-*.
+        scope = resolve_scope(ProgramRestriction(("BA-TOPOGR", "LI-TOPOGR")))
+        assert scope.programs == ("topo",) and scope.unmapped == ("LI-TOPOGR",)
 
     def test_solo_programas_ajenos_no_tiene_carreras(self):
         scope = resolve_scope(ProgramRestriction(("DI-INFORM",)))
@@ -290,7 +292,7 @@ def test_extract_term_asigna_carreras_y_reporta(offline):
     fuera = {p: {c["codigo"]: c for c in cs} for p, cs in report["fuera_de_malla"].items()}
     assert fuera["topo"]["MAT003"]["posible_codigo_en_malla"] == "MAT007"
     assert "ETA102O" in fuera["adm"]
-    assert report["programas_banner_sin_mapear"] == {"BA-PLANIF": ["LIX410", "PLA100"]}
+    assert report["programas_banner_sin_mapear"] == {"BA-PLANIF": ["LIX410", "PLA100"], "LI-TOPOGR": ["MAT003"]}
     assert [s["nrc"] for s in report["secciones_omitidas"]] == ["50001"]
     assert [e["nrc"] for e in report["errores_restricciones"]] == ["50003"]
     assert json.loads((offline / "banner_209910.json").read_text(encoding="utf-8")) == extraction["sections"]
@@ -310,3 +312,26 @@ def test_extract_term_busqueda_caida_no_revienta_y_es_incompleta(offline):
     extraction = bc.extract_term("209910", session_factory=_Down)
     assert extraction == {"sections": [], "complete": False,
                           "problems": ["búsqueda por campus falló: success=false"]}
+
+
+class _FlakyBanner(_FakeBanner):
+    """Banner que devuelve totalCount=0 en las primeras `zeros` sesiones."""
+    sessions = 0
+
+    def __init__(self, term, zeros=1):
+        type(self).sessions += 1
+        super().__init__(term, rows=[] if type(self).sessions <= zeros else ROWS)
+
+
+def test_cero_secciones_se_reintenta_en_sesion_nueva(offline):
+    _FlakyBanner.sessions = 0
+    extraction = bc.extract_term("209910", session_factory=lambda term: _FlakyBanner(term, zeros=1))
+    assert _FlakyBanner.sessions == 2
+    assert extraction["complete"] is True and len(extraction["sections"]) == 6
+
+
+def test_cero_secciones_dos_veces_es_incompleta(offline):
+    _FlakyBanner.sessions = 0
+    extraction = bc.extract_term("209910", session_factory=lambda term: _FlakyBanner(term, zeros=2))
+    assert extraction["sections"] == [] and extraction["complete"] is False
+    assert extraction["problems"] == ["Banner devolvió 0 secciones de Coto dos veces seguidas"]

@@ -351,7 +351,60 @@ def _insert_courses_from_syllabus(conn, career_map: dict[str, int]) -> dict[str,
             cc_rows,
         )
 
+    _remove_stale_course_careers(conn, cc_rows, career_map)
     return course_map
+
+
+def _remove_stale_course_careers(conn, cc_rows: list[tuple], career_map: dict[str, int]) -> None:
+    """
+    Quita de curso_carrera las filas (curso, carrera) que ya no están en el
+    Excel. El Excel es la fuente de verdad de cada malla, pero el upsert de
+    arriba solo agrega: al corregir un código (ej. Cálculo II de Topografía,
+    MAT007 → MAT003, 3/dic/2026) el código viejo quedaba en la malla para
+    siempre, junto al nuevo.
+
+    Solo toca las carreras que trae el Excel, y nunca con 0 filas (un Excel
+    vacío no debe vaciar todas las mallas). No borra el curso ni el
+    historial: si algún estudiante de esa carrera tiene el curso viejo en
+    su historial, se avisa con WARNING, porque hay que migrarlo a mano (ver
+    database/data-fixes/).
+    """
+    if not cc_rows:
+        log.warning("  ⚠ curso_carrera: el Excel no trajo filas, no se quita nada")
+        return
+
+    keep = [f"{course_id}:{career_id}" for course_id, career_id, *_ in cc_rows]
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            DELETE FROM curso_carrera cc
+            USING curso c, carrera ca
+            WHERE c.id_curso = cc.id_curso
+              AND ca.id_carrera = cc.id_carrera
+              AND cc.id_carrera = ANY(%s)
+              AND (cc.id_curso::text || ':' || cc.id_carrera::text) <> ALL(%s)
+            RETURNING c.codigo, ca.sigla, cc.id_curso, cc.id_carrera
+            """,
+            (list(career_map.values()), keep),
+        )
+        removed = cur.fetchall()
+        for code, sigla, course_id, career_id in removed:
+            cur.execute(
+                """
+                SELECT count(*) FROM historial_curso h
+                JOIN estudiante e ON e.id_estudiante = h.id_estudiante
+                WHERE h.id_curso = %s AND e.id_carrera = %s
+                """,
+                (course_id, career_id),
+            )
+            in_history = cur.fetchone()[0]
+            if in_history:
+                log.warning(
+                    f"  ⚠ curso_carrera: {code} salió de la malla de {sigla} y "
+                    f"{in_history} fila(s) de historial lo usan: migrarlas al código nuevo"
+                )
+            else:
+                log.info(f"  ✓ curso_carrera: {code} salió de la malla de {sigla}")
 
 
 # ──────────────────────────────────────────────────────────────────────────────

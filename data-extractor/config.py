@@ -85,6 +85,18 @@ CAMPUS_COTO_FILTER_TEXT = "Campus Coto"
 #
 # BA-ADMINI / BA-INGLES confirmados el 11/jul/2026 con getRestrictions
 # real (CRN 51371/ETA400 y CRN 50927/LLH401, Campus Coto, ciclo 202620).
+#
+# Una sección puede admitir VARIAS carreras (ej. LIX410 NRC 41663 admite
+# BA-ADMINI, BA-PLANIF, BA-TECOMCD y BA-TOPOGR): se asigna a TODAS las que
+# estén en este mapa, nunca solo a la primera. Los códigos que no estén
+# aquí se ignoran y se reportan en output/raw/banner_report_{periodo}.json.
+#
+# Solo bachilleratos (BA-*): es el alcance de las mallas de SIHA. En 202710
+# (corrida real del 3/dic/2026) las licenciaturas LI-ADMINI, LI-INFORM,
+# LI-ENINGLE y LI-TOPOGR solo aparecen (a) junto al BA-* de su carrera,
+# que ya la asigna, o (b) solas en cursos de Nivel V que no están en
+# ninguna malla (ETA500-509, SBC500-503). Mapearlas no agregaba nada y
+# llenaba el reporte de "fuera de malla".
 BANNER_PROGRAM_TO_CARRERA: dict[str, str] = {
     "BA-INFORM":  "isi",
     "BA-TOPOGR":  "topo",
@@ -92,6 +104,10 @@ BANNER_PROGRAM_TO_CARRERA: dict[str, str] = {
     "BA-ADMINI":  "adm",
     "BA-INGLES":  "ingles",
 }
+
+# Prefijos de Estudios Generales (EGF/EGC/EGS/EGA): no viven en ninguna
+# malla con su código real, así que se cargan aunque no estén en el Excel.
+GENERAL_SUBJECTS: frozenset[str] = frozenset({"EGF", "EGC", "EGS", "EGA"})
 
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 # Cabeceras comunes para simular un navegador real y evitar bloqueos básicos.

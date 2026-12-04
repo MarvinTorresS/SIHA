@@ -1,23 +1,37 @@
 # extractors/banner_connector.py
 #
 # Conector Banner — Student Registration SSB (UNA)
-# Flujo: una sesión POR CADA CURSO
 #
-# Pasos por curso:
-#   1. GET term/termSelection → token
-#   2. POST term/search       → activar el período (ej. 202620)
-#   3. GET searchResults      → JSON completo (secciones + faculty + meetingsFaculty)
-#   4. POST getRestrictions   → HTML con restricciones de programa por sección (NRC)
+# Flujo por período (UNA sola sesión, ya no una por curso):
+#   1. GET  term/termSelection        → token
+#   2. POST term/search               → activar el período (ej. 202710)
+#   3. GET  searchResults (txt_campus=BC), paginado
+#                                     → TODAS las secciones del Campus Coto
+#   4. POST getRestrictions por NRC   → HTML con los programas (carreras)
+#                                       que pueden matricular esa sección
 #
-# getClassDetails ya NO se usa: toda la info está en el JSON de searchResults.
+# Por qué se dejó de buscar curso por curso (diagnóstico del 3/dic/2026):
+#   - La lista de códigos salía de la malla del Excel: un curso con otro
+#     código en Banner (ej. Cálculo II = MAT003 en Banner, MAT007 en la
+#     malla de Topografía) o una optativa sin fila en el Excel nunca se
+#     buscaba. Buscando por campus, Banner nos dice qué hay; la malla solo
+#     se usa después, para reportar lo que no calza.
+#   - Un curso de servicio (MAT001, LIX410) se ofrece en todos los campus:
+#     la búsqueda por código traía cientos de secciones nacionales que
+#     había que paginar para quedarse con 2 o 3 de Coto. Con txt_campus=BC
+#     Banner ya filtra.
+#
+# getClassDetails NO se usa: toda la info está en el JSON de searchResults.
 
-import re
-import time
 import json
 import logging
+import re
+import time
+import unicodedata
+from collections import defaultdict
+from dataclasses import dataclass, field
 from html import unescape
 from pathlib import Path
-from collections import defaultdict
 from typing import Optional
 
 import requests
@@ -32,7 +46,10 @@ from config import (
     OUTPUT_RAW_DIR,
     LOGS_DIR,
     BANNER_PROGRAM_TO_CARRERA,
+    BANNER_CAMPUS_COTO_CODE,
     CAMPUS_COTO_FILTER_TEXT,
+    CARRERAS_CAMPUS_COTO,
+    GENERAL_SUBJECTS,
     OUTPUT_NORMALIZED_DIR,
 )
 
@@ -50,21 +67,16 @@ BANNER_BASE = "https://studentssb.una.ac.cr/StudentRegistrationSsb/ssb"
 # No hay período global: cada BannerSession se abre para un período
 # concreto (ver extractors/terms.py, que decide cuáles extraer).
 
-# Subjects por carrera
-# Los generales (EGF, EGC, EGS, EGA) se buscan con códigos fijos ya conocidos
-SUBJECTS_BY_PROGRAM = {
-    "isi":    ["EIF", "MAT", "LIX", "EGF", "EGC", "EGS", "EGA"],
-    "itecad": ["TDC", "MAT", "LIX", "EGF", "EGC", "EGS", "EGA"],
-    "topo":   ["TGF", "MAT", "LIX", "FIY", "EGF", "EGC", "EGS", "EGA"],
-    # Prefijos derivados de syllabi_normalized.json (excel_loader.py), no adivinados.
-    "adm":    ["ETA", "MAT", "LIX", "EGF", "EGC", "EGS", "EGA"],
-    "ingles": ["LLH", "DEC", "DEX", "EGF", "EGC", "EGS", "EGA"],
-}
-
-# Códigos de Estudios Generales confirmados en Campus Coto (diagnóstico exhaustivo)
-GENERAL_CODES_COTO = [
-    "EGF128", "EGC116", "EGS101", "EGS117", "EGS118", "EGS120", "EGA121"
-]
+# Tamaño de página pedido a searchResults. Banner puede devolver MENOS de
+# lo pedido (tope del servidor): por eso el offset avanza con lo que
+# realmente llegó, nunca con este número (ver BannerSession._search).
+SEARCH_PAGE_SIZE = 100
+# Freno de seguridad del paginado: ningún período de Coto se acerca a
+# esto; si se alcanza, algo raro pasa con Banner y la extracción se marca
+# incompleta en vez de quedarse en un bucle.
+SEARCH_MAX_PAGES = 50
+# Pausa entre llamadas a getRestrictions (cortesía con Banner).
+RESTRICTIONS_PAUSE_SECONDS = 0.2
 
 # Mapa de campo booleano en meetingTime → nombre del día
 _DAY_MAP = {
@@ -77,10 +89,7 @@ _DAY_MAP = {
     "sunday":    "Domingo",
 }
 
-# Set de subjects de Estudios Generales (única fuente de verdad)
-_GENERAL_SUBJECTS = {"EGF", "EGC", "EGS", "EGA"}
-
-_syllabus_codes_cache: dict[str, set[str]] | None = None
+_syllabus_cache: dict[str, dict[str, str]] | None = None
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -111,8 +120,8 @@ def _parse_schedules(meetings: list[dict]) -> list[dict]:
         building = mt.get("building") or mt.get("buildingDescription") or ""
         room     = mt.get("room") or ""
         classroom = f"{building}-{room}".strip("-")
-        for field, name in _DAY_MAP.items():
-            if mt.get(field):
+        for field_name, name in _DAY_MAP.items():
+            if mt.get(field_name):
                 schedules.append({
                     "day":       name,
                     "start":     start,
@@ -163,66 +172,184 @@ def _is_general_subject(code: str) -> bool:
     Acepta tanto el código completo (EGF128) como solo el prefijo (EGF).
     """
     prefix = code[:3] if len(code) >= 3 else code
-    return prefix in _GENERAL_SUBJECTS
+    return prefix in GENERAL_SUBJECTS
+
+
+def _course_code(sec: dict) -> str:
+    """'MAT' + '003' → 'MAT003'; '102O' conserva el sufijo ('ETA102O')."""
+    return f"{sec.get('subject') or ''}{sec.get('courseNumber') or ''}".strip()
 
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Parser de restricciones (getRestrictions)
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _parse_restrictions(html: str) -> list[str]:
+class RestrictionParseError(ValueError):
+    """El HTML menciona programas pero no se pudo leer ningún código."""
+
+
+@dataclass(frozen=True)
+class ProgramRestriction:
     """
-    Extrae los códigos de programa permitidos desde el HTML devuelto por
-    getRestrictions.
+    Lo que getRestrictions dice sobre programas (carreras) y cohortes.
 
-    El HTML tiene un bloque "Must be enrolled in one of the following
-    Programs:" (inglés) o "Debe ingresarse en uno de los siguientes
-    programas:" (español), seguido de uno o más
-    <span class="detail-popup-indentation"> con el nombre largo y el
-    código entre paréntesis, ej.:
-
-        <span class="status-bold">Must be enrolled in one of the
-        following Programs: </span><br/>
-            <span class="detail-popup-indentation">Ba. Ing Tec Comp
-            Ciencia Datos (BA-TECOMCD)</span><br/>
-
-    Nota: Banner UNA puede devolver este HTML en inglés o español según
-    la sesión. El regex soporta ambos idiomas.
-
-    Devuelve una lista de códigos, ej. ["BA-TECOMCD"].
-    Si el bloque de programas no aparece, devuelve [].
+    included vacío NO significa "nadie puede": significa que Banner no
+    limita la sección por programa (cualquiera puede matricularla, salvo
+    los programas en excluded).
     """
-    if not html:
-        return []
+    included: tuple[str, ...] = ()
+    excluded: tuple[str, ...] = ()
+    cohorts: tuple[str, ...] = ()
 
-    # Buscar el bloque de programas (inglés o español) hasta el próximo
-    # <br/><br/> o cierre de </div>. Case-insensitive.
-    m = re.search(
-        r"(?:siguientes\s+programas|following\s+Programs)\s*:.*?</span>\s*<br\s*/?>"
-        r"(.*?)(?:<br\s*/?>\s*<br\s*/?>|</div>)",
-        html, re.I | re.S,
+
+# Cada bloque del HTML empieza con un encabezado en negrita, ej.:
+#   <span class="status-bold">Must be enrolled in one of the following Programs: </span><br/>
+#       <span class="detail-popup-indentation">Bach. Administraci&oacute;n (BA-ADMINI)</span><br/>
+# (ver diagnostics/investigacion_programa_banner_*.json, HTML real).
+_HEADER_RE = re.compile(r'<span[^>]*class="status-bold"[^>]*>(.*?)</span>', re.I | re.S)
+_ITEM_RE = re.compile(r'<span[^>]*class="detail-popup-indentation"[^>]*>(.*?)</span>', re.I | re.S)
+# El código va entre paréntesis AL FINAL del texto del ítem: se toma el
+# último paréntesis para no confundirse con paréntesis dentro del nombre.
+_ITEM_CODE_RE = re.compile(r"\(([^()]+)\)\s*$")
+_NEGATION_RE = re.compile(r"\b(cannot|not|no)\b", re.I)
+
+
+def _parse_restrictions(html: str) -> ProgramRestriction:
+    """
+    Lee los bloques de programas (incluidos y excluidos) y de cohortes del
+    HTML de getRestrictions, en inglés o español.
+
+    Antes se tomaba con un solo regex todo lo que hubiera entre
+    "siguientes programas:" y el siguiente <br/><br/>: no distinguía
+    "Debe ingresarse en..." de "No puede ingresarse en..." (un programa
+    EXCLUIDO se leía como admitido) y podía colar códigos de un bloque
+    vecino (ej. la cohorte "(2027BA)").
+
+    Lanza RestrictionParseError si el HTML menciona programas pero ningún
+    bloque se pudo leer: es mejor fallar ruidosamente que asumir "sin
+    restricción" y mostrarle la sección a todas las carreras.
+    """
+    if not html or not html.strip():
+        return ProgramRestriction()
+
+    headers = list(_HEADER_RE.finditer(html))
+    included: list[str] = []
+    excluded: list[str] = []
+    cohorts: list[str] = []
+    program_block_seen = False
+
+    for i, header in enumerate(headers):
+        title = unescape(header.group(1))
+        body_end = headers[i + 1].start() if i + 1 < len(headers) else len(html)
+        body = html[header.end():body_end]
+        codes = []
+        for item in _ITEM_RE.finditer(body):
+            m = _ITEM_CODE_RE.search(unescape(item.group(1)).strip())
+            if m:
+                codes.append(m.group(1).strip())
+
+        normalized = title.lower()
+        if "program" in normalized:  # "Programs" / "programas"
+            program_block_seen = True
+            if not codes:
+                raise RestrictionParseError(f"bloque de programas sin códigos: {title!r}")
+            (excluded if _NEGATION_RE.search(normalized) else included).extend(codes)
+        elif "cohort" in normalized and not _NEGATION_RE.search(normalized):
+            cohorts.extend(codes)
+
+    if not program_block_seen and re.search(r"program", html, re.I):
+        raise RestrictionParseError("el HTML menciona programas pero no tiene el formato esperado")
+
+    return ProgramRestriction(tuple(included), tuple(excluded), tuple(cohorts))
+
+
+@dataclass(frozen=True)
+class ProgramScope:
+    """
+    Carreras de SIHA que pueden matricular una sección.
+
+    programs: siglas internas (ej. ("adm", "itecad", "topo")).
+    restricted: True si Banner limita la sección por programa.
+    unmapped: códigos de programa de Banner admitidos que no tienen
+        carrera en SIHA (ej. BA-PLANIF): se reportan, no se cargan.
+    """
+    programs: tuple[str, ...]
+    restricted: bool
+    unmapped: tuple[str, ...] = ()
+    cohorts: tuple[str, ...] = ()
+
+
+def resolve_scope(
+    restriction: ProgramRestriction,
+    program_map: dict[str, str] = BANNER_PROGRAM_TO_CARRERA,
+    careers: tuple[str, ...] = tuple(CARRERAS_CAMPUS_COTO),
+) -> ProgramScope:
+    """
+    Traduce una restricción de Banner a carreras de SIHA.
+
+    Antes solo se tomaba la PRIMERA carrera mapeada: LIX410 sección 91
+    (BA-ADMINI, BA-PLANIF, BA-TECOMCD, BA-TOPOGR) quedaba solo para
+    Administración y Topografía/Ciencia de Datos la perdían. Ahora la
+    sección es de todas las carreras que admite.
+    """
+    excluded = {program_map[c] for c in restriction.excluded if c in program_map}
+
+    if restriction.included:
+        programs: list[str] = []
+        unmapped: list[str] = []
+        for code in restriction.included:
+            sigla = program_map.get(code)
+            if sigla is None:
+                unmapped.append(code)
+            elif sigla not in programs and sigla not in excluded:
+                programs.append(sigla)
+        return ProgramScope(tuple(sorted(programs)), True, tuple(unmapped), restriction.cohorts)
+
+    # Sin bloque de programas admitidos: abierta a todas las carreras
+    # (menos las excluidas explícitamente).
+    return ProgramScope(
+        tuple(sorted(c for c in careers if c not in excluded)), False, (), restriction.cohorts
     )
-    if not m:
-        return []
-
-    block = m.group(1)
-    codes = re.findall(r"\(([A-Z0-9-]+)\)", block)
-    return codes
 
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Ensamblado de sección (función extraída para testeo aislado)
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _build_section(sec: dict, code: str, banner_program: str | None = None) -> dict:
+def _build_metadata(scope: ProgramScope | None, restrictions_error: bool = False) -> dict:
+    """
+    metadata (JSONB) de la sección.
+
+    - banner_programs: TODAS las carreras de SIHA que pueden matricularla.
+      Es lo que lee la API para decidir a quién mostrarla.
+    - banner_program: la primera de esa lista. Se conserva solo por
+      compatibilidad (el MERGE de populate_db y filas viejas en la BD lo
+      usan); no decide visibilidad.
+    - restrictions_error: getRestrictions falló para este NRC. populate_db
+      conserva entonces la metadata que ya tenía la sección en la BD en vez
+      de pisarla con una lista vacía.
+    """
+    if restrictions_error or scope is None:
+        return {
+            "banner_program": None,
+            "banner_programs": [],
+            "program_restricted": None,
+            "restrictions_error": restrictions_error,
+        }
+    return {
+        "banner_program": scope.programs[0] if scope.programs else None,
+        "banner_programs": list(scope.programs),
+        "program_restricted": scope.restricted,
+        "unmapped_programs": list(scope.unmapped),
+        "cohorts": list(scope.cohorts),
+    }
+
+
+def _build_section(sec: dict, code: str, scope: ProgramScope | None = None,
+                   restrictions_error: bool = False) -> dict:
     """
     Convierte un dict de sección del JSON de Banner en el formato
     normalizado de salida del ETL.
-
-    banner_program: sigla interna de carrera (ej. "itecad") obtenida al
-    traducir el código de programa de getRestrictions con
-    BANNER_PROGRAM_TO_CARRERA. Se guarda en "metadata" (columna JSONB
-    ya existente desde V3). None si no se pudo determinar.
     """
     crn       = sec.get("courseReferenceNumber", "")
     meetings  = sec.get("meetingsFaculty") or []
@@ -247,15 +374,99 @@ def _build_section(sec: dict, code: str, banner_program: str | None = None) -> d
         "start_date":   start_date,
         "end_date":     end_date,
         "is_general":   _is_general_subject(code),
-        "metadata": {
-            "banner_program": banner_program,
-        },
+        "metadata":     _build_metadata(scope, restrictions_error),
     }
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# BannerSession — una sesión efímera por curso
+# Decisión por sección: ¿se carga? ¿calza con la malla?
 # ──────────────────────────────────────────────────────────────────────────────
+
+# Motivos (códigos fijos, van al reporte)
+INCLUDE_RESTRICTED = "restringida_a_carreras_siha"
+INCLUDE_OPEN_IN_SYLLABUS = "abierta_y_en_malla"
+INCLUDE_RESTRICTIONS_ERROR = "restricciones_con_error"
+SKIP_FOREIGN_PROGRAMS = "solo_programas_ajenos"
+SKIP_OPEN_OUT_OF_SYLLABUS = "abierta_y_fuera_de_malla"
+
+
+@dataclass(frozen=True)
+class SectionDecision:
+    include: bool
+    reason: str
+    # Carreras para las que la sección es válida pero su código no está en
+    # la malla (candidatas a optativa o a código distinto en el Excel).
+    out_of_syllabus_for: tuple[str, ...] = ()
+
+
+def decide_section(code: str, scope: ProgramScope | None,
+                   syllabus: dict[str, dict[str, str]]) -> SectionDecision:
+    """
+    Regla única para decidir qué sección se carga (función pura, testeable).
+
+    - Con error de restricciones: se carga igual. Así el NRC sigue
+      "vigente" y no se marca 'agotada' por un fallo de red; su metadata
+      vieja se conserva en populate_db.
+    - Restringida a carreras de SIHA: se carga, esté o no en la malla. Si
+      no está, se reporta (ahí aparecen las optativas de Administración e
+      Inglés que el Excel todavía no lista, y los códigos que difieren).
+    - Restringida solo a programas ajenos (ej. BA-PLANIF): no se carga.
+    - Abierta (sin restricción de programa): se carga solo si el curso es
+      de alguna malla o es de Estudios Generales; si no, sería un curso de
+      otra carrera de Coto que nadie en SIHA puede planificar.
+    """
+    if scope is None:
+        return SectionDecision(True, INCLUDE_RESTRICTIONS_ERROR)
+
+    if not scope.programs:
+        return SectionDecision(False, SKIP_FOREIGN_PROGRAMS)
+
+    if scope.restricted:
+        missing = tuple(
+            p for p in scope.programs
+            if code not in syllabus.get(p, {}) and not _is_general_subject(code)
+        )
+        return SectionDecision(True, INCLUDE_RESTRICTED, missing)
+
+    in_any_syllabus = any(code in courses for courses in syllabus.values())
+    if in_any_syllabus or _is_general_subject(code):
+        return SectionDecision(True, INCLUDE_OPEN_IN_SYLLABUS)
+    return SectionDecision(False, SKIP_OPEN_OUT_OF_SYLLABUS)
+
+
+def _normalize_name(name: str) -> str:
+    """'Catastro I (curso colegiado)' → 'catastro i'. Para comparar nombres."""
+    text = unicodedata.normalize("NFKD", unescape(name or ""))
+    text = "".join(ch for ch in text if not unicodedata.combining(ch)).lower()
+    text = re.sub(r"\([^)]*\)", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def find_syllabus_match_by_name(title: str, courses: dict[str, str]) -> str | None:
+    """
+    Código de la malla cuyo nombre coincide con el título de Banner.
+    Sirve para detectar códigos distintos entre Banner y el Excel (ej.
+    Banner MAT003 "Cálculo II" ↔ malla de Topografía MAT007 "Cálculo II").
+    """
+    target = _normalize_name(title)
+    if not target:
+        return None
+    return next((code for code, name in courses.items() if _normalize_name(name) == target), None)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# BannerSession — una sesión por período
+# ──────────────────────────────────────────────────────────────────────────────
+
+class BannerSearchError(RuntimeError):
+    """searchResults respondió con success=false o paginó de forma inconsistente."""
+
+
+@dataclass
+class SearchResult:
+    rows: list[dict]
+    total_count: int
+
 
 def _generate_id() -> str:
     import random, string
@@ -278,7 +489,7 @@ def _extract_token(html: str) -> str:
 
 
 class BannerSession:
-    """Sesión efímera de Banner atada a UN período (term/search lo activa)."""
+    """Sesión de Banner atada a UN período (term/search lo activa)."""
 
     def __init__(self, term: str):
         self.term = term
@@ -309,16 +520,21 @@ class BannerSession:
                     method, url, timeout=REQUEST_TIMEOUT_SECONDS, **kwargs
                 )
                 if resp.status_code in (429, 500, 502, 503):
+                    if attempt == MAX_RETRY_ATTEMPTS:
+                        resp.raise_for_status()
                     t = RETRY_BACKOFF_FACTOR ** attempt
                     log.debug(f"HTTP {resp.status_code} — retry {attempt} in {t:.1f}s")
                     time.sleep(t)
                     continue
                 resp.raise_for_status()
                 return resp
-            except requests.RequestException as e:
+            except requests.RequestException:
                 if attempt == MAX_RETRY_ATTEMPTS:
                     raise
                 time.sleep(RETRY_BACKOFF_FACTOR ** attempt)
+        # Antes, si los 3 intentos devolvían 429/5xx, el bucle terminaba y
+        # la función devolvía None en silencio.
+        raise requests.RequestException(f"{method} {url}: sin respuesta válida tras {MAX_RETRY_ATTEMPTS} intentos")
 
     def login(self) -> None:
         r = self._request("GET", f"{BANNER_BASE}/term/termSelection?mode=courseSearch")
@@ -340,52 +556,68 @@ class BannerSession:
             },
         )
 
+    def _search(self, criteria: dict[str, str]) -> SearchResult:
+        """
+        searchResults paginado hasta traer totalCount filas.
+
+        Dos bugs del paginado anterior:
+        - success=false cortaba el bucle y devolvía lo acumulado como si
+          estuviera completo. Ahora es BannerSearchError.
+        - El offset avanzaba con el tamaño PEDIDO: si Banner devolvía menos
+          filas por página (tope del servidor), se saltaba las del medio.
+          Ahora avanza con lo que realmente llegó.
+        """
+        rows: list[dict] = []
+        total_count: int | None = None
+        offset = 0
+        for _ in range(SEARCH_MAX_PAGES):
+            r = self._request(
+                "GET", f"{BANNER_BASE}/searchResults/searchResults",
+                params={
+                    **criteria,
+                    "txt_term":      self.term,
+                    "pageOffset":    offset,
+                    "pageMaxSize":   SEARCH_PAGE_SIZE,
+                    "sortColumn":    "subjectDescription",
+                    "sortDirection": "asc",
+                    "uniqueSessionId": self._uid,
+                    "_": int(time.time() * 1000),
+                },
+                headers=self.ajax_headers(),
+            )
+            data = r.json()
+            if not data.get("success"):
+                raise BannerSearchError(f"searchResults success=false (offset {offset}, criterios {criteria})")
+            if total_count is None:
+                total_count = int(data.get("totalCount") or 0)
+            page = data.get("data") or []
+            rows.extend(page)
+            offset += len(page)
+            if not page or offset >= total_count:
+                return SearchResult(rows, total_count)
+        raise BannerSearchError(f"más de {SEARCH_MAX_PAGES} páginas para {criteria}: paginado inconsistente")
+
+    def search_campus(self, campus_code: str = BANNER_CAMPUS_COTO_CODE) -> SearchResult:
+        """Todas las secciones de un campus en el período de la sesión."""
+        return self._search({"txt_campus": campus_code})
+
     def search(self, code: str) -> list[dict]:
-            all_data = []
-            page_offset = 0
-            page_max_size = 200 
-
-            while True:
-                r = self._request(
-                    "GET", f"{BANNER_BASE}/searchResults/searchResults",
-                    params={
-                        "txt_subjectcoursecombo": code,
-                        "txt_term":      self.term,
-                        "pageOffset":    page_offset,
-                        "pageMaxSize":   page_max_size,
-                        "sortColumn":    "subjectDescription",
-                        "sortDirection": "asc",
-                        "uniqueSessionId": self._uid,
-                        "_": int(time.time() * 1000),
-                    },
-                    headers=self.ajax_headers(),
-                )
-                data = r.json()
-                if not data.get("success"):
-                    break
-
-                page_data = data.get("data") or []
-                all_data.extend(page_data)
-
-                total_count = data.get("totalCount", 0)
-                page_offset += page_max_size
-                if page_offset >= total_count:
-                    break
-
-            return all_data
+        """
+        Secciones de UN curso (todos los campus). Ya no la usa el ETL; se
+        conserva para los scripts de diagnostics/.
+        """
+        return self._search({"txt_subjectcoursecombo": code}).rows
 
     def get_restrictions(self, crn: str) -> str:
         """
         POST a searchResults/getRestrictions.
         Devuelve el HTML crudo con las restricciones de la sección
-        (campus, programa, etc.) para el CRN dado. Se parsea aparte con
-        _parse_restrictions().
+        (campus, programa, cohorte, etc.) para el CRN dado. Se parsea
+        aparte con _parse_restrictions().
 
         Body confirmado por inspección de Network (04/jul/2026):
             term=<período de la sesión>
             courseReferenceNumber=<crn>
-        Reutiliza la misma sesión/token que login()/search(); no requiere
-        una sesión nueva.
         """
         r = self._request(
             "POST", f"{BANNER_BASE}/searchResults/getRestrictions",
@@ -408,153 +640,224 @@ class BannerSession:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Extracción por carrera
+# Malla (solo para clasificar y reportar, ya no decide qué se busca)
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _load_syllabus_codes(force_reload: bool = False) -> dict[str, set[str]]:
+def _load_syllabus(force_reload: bool = False) -> dict[str, dict[str, str]]:
     """
-    Carga los códigos de curso desde la malla normalizada.
-    Cachea el resultado. Usar force_reload=True para invalidar caché.
+    {carrera: {codigo: nombre}} desde la malla normalizada
+    (output/normalized/syllabi_normalized.json, la genera excel_loader.py,
+    que run_etl.py corre primero).
     """
-    global _syllabus_codes_cache
-    if _syllabus_codes_cache is not None and not force_reload:
-        return _syllabus_codes_cache
-    # Ruta absoluta (no relativa al cwd): antes solo funcionaba corriendo
-    # desde data-extractor/. La genera excel_loader.py (run_etl.py lo
-    # corre primero, así que existe también en GitHub Actions).
+    global _syllabus_cache
+    if _syllabus_cache is not None and not force_reload:
+        return _syllabus_cache
     path = OUTPUT_NORMALIZED_DIR / "syllabi_normalized.json"
     with open(path, encoding="utf-8") as f:
         courses = json.load(f)
-    codes: dict[str, set[str]] = defaultdict(set)
+    syllabus: dict[str, dict[str, str]] = defaultdict(dict)
     for c in courses:
-        codes[c["carrera_sigla"]].add(c["codigo"])
-    _syllabus_codes_cache = dict(codes)
-    return _syllabus_codes_cache
-
-
-def extract_program(program: str, subjects: list[str], term: str) -> tuple[list[dict], list[str]]:
-    """
-    Secciones Coto de una carrera en un período. Devuelve también los
-    códigos cuya consulta falló: con fallos, el resultado está incompleto
-    y populate_db NO debe marcar 'agotada' lo que falte de esa carrera.
-    """
-    syllabus_codes = _load_syllabus_codes().get(program, set())
-
-    # Separar subjects regulares de generales
-    regular_subjects = [s for s in subjects if not _is_general_subject(s)]
-    general_subjects = [s for s in subjects if _is_general_subject(s)]
-
-    # Códigos regulares: de la malla
-    codes = sorted(c for c in syllabus_codes if any(c.startswith(s) for s in regular_subjects))
-
-    # Códigos generales: lista fija ya diagnosticada
-    general_codes = GENERAL_CODES_COTO if general_subjects else []
-
-    all_codes = codes + general_codes
-    log.info(f"▶ {program}: {len(all_codes)} códigos ({len(codes)} malla + {len(general_codes)} generales)")
-
-    results: list[dict] = []
-    failed_codes: list[str] = []
-
-    for code in all_codes:
-        try:
-            sess = BannerSession(term)
-            sess.login()
-
-            sections = sess.search(code)
-            if not sections:
-                sess.close()
-                continue
-
-            # Verificar que el resultado corresponde al código buscado
-            first = sections[0]
-            response_code = f"{first.get('subject','')}{first.get('courseNumber','')}"
-            if response_code != code:
-                sess.close()
-                continue
-
-            # Filtrar solo Campus Coto
-            coto = [s for s in sections if CAMPUS_COTO_FILTER_TEXT in (s.get("campusDescription") or "")]
-            if not coto:
-                sess.close()
-                continue
-
-            for sec in coto:
-                crn = sec.get("courseReferenceNumber", "")
-                banner_program = None
-                if crn:
-                    try:
-                        html_restrictions = sess.get_restrictions(crn)
-                        restriction_codes = _parse_restrictions(html_restrictions)
-                        # Tomar el primer código que matchee con nuestro mapeo.
-                        # Si hay varios (raro), el primero que esté en el mapeo gana.
-                        for rc in restriction_codes:
-                            mapped = BANNER_PROGRAM_TO_CARRERA.get(rc)
-                            if mapped:
-                                banner_program = mapped
-                                break
-                    except Exception as e:
-                        log.warning(f"    ⚠ getRestrictions CRN {crn}: {e}")
-                    time.sleep(0.2)
-                # Solo incluir la sección si la carrera de Banner coincide
-                # explícitamente con la carrera que estamos extrayendo.
-                # Si banner_program es None (no se pudo determinar o es de
-                # una carrera fuera de nuestro mapeo), se omite.
-                if banner_program == program:
-                    results.append(_build_section(sec, code, banner_program))
-                elif banner_program is None:
-                    log.debug(f"    ↳ {code} CRN {crn}: sin carrera determinada, omitiendo")
-                else:
-                    log.debug(f"    ↳ {code} CRN {crn}: banner_program={banner_program} ≠ {program}, omitiendo")
-
-            log.info(f"  ✓ {code}: {len(coto)} sección(es) Campus Coto")
-            sess.close()
-            time.sleep(0.5)
-
-        except Exception as e:
-            log.warning(f"  ⚠ {code}: {e}")
-            failed_codes.append(code)
-
-    errores = f" ({len(failed_codes)} códigos con error)" if failed_codes else ""
-    log.info(f"  Total {program} {term}: {len(results)} secciones{errores}\n")
-    return results, failed_codes
+        syllabus[c["carrera_sigla"]][c["codigo"]] = c["nombre"]
+    _syllabus_cache = dict(syllabus)
+    return _syllabus_cache
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# Entry point
+# Extracción de un período
 # ──────────────────────────────────────────────────────────────────────────────
 
-def extract_term(term: str) -> dict[str, dict]:
+@dataclass
+class _ReportBuilder:
+    """Acumula lo que el ETL vio y decidió, para banner_report_{periodo}.json."""
+    term: str
+    syllabus: dict[str, dict[str, str]]
+    out_of_syllabus: dict[str, dict[str, dict]] = field(default_factory=lambda: defaultdict(dict))
+    unmapped_programs: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+    skipped: list[dict] = field(default_factory=list)
+    restriction_errors: list[dict] = field(default_factory=list)
+    by_program: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+
+    def add(self, code: str, title: str, crn: str, scope: ProgramScope | None, decision: SectionDecision):
+        if scope is not None:
+            for program_code in scope.unmapped:
+                self.unmapped_programs[program_code].add(code)
+        if not decision.include:
+            self.skipped.append({"nrc": crn, "codigo": code, "titulo": title, "motivo": decision.reason,
+                                 "programas_banner": list(scope.unmapped) if scope else []})
+            return
+        if scope is not None:
+            for program in scope.programs:
+                self.by_program[program].add(code)
+        for program in decision.out_of_syllabus_for:
+            entry = self.out_of_syllabus[program].setdefault(code, {
+                "codigo": code, "titulo": title, "nrcs": [],
+                "posible_codigo_en_malla": find_syllabus_match_by_name(title, self.syllabus.get(program, {})),
+            })
+            entry["nrcs"].append(crn)
+
+    def to_dict(self, total_count: int, loaded: int, complete: bool, problems: list[str]) -> dict:
+        return {
+            "periodo": self.term,
+            "secciones_coto_en_banner": total_count,
+            "secciones_cargadas": loaded,
+            "completa": complete,
+            "problemas": problems,
+            "cursos_por_carrera": {p: sorted(c) for p, c in sorted(self.by_program.items())},
+            # Ofertados para la carrera pero sin fila en su malla del Excel:
+            # optativas sin catálogo o códigos que difieren de Banner.
+            "fuera_de_malla": {
+                p: sorted(courses.values(), key=lambda e: e["codigo"])
+                for p, courses in sorted(self.out_of_syllabus.items())
+            },
+            "programas_banner_sin_mapear": {
+                code: sorted(courses) for code, courses in sorted(self.unmapped_programs.items())
+            },
+            "secciones_omitidas": sorted(self.skipped, key=lambda s: (s["codigo"], s["nrc"])),
+            "errores_restricciones": self.restriction_errors,
+        }
+
+
+def _search_campus_with_retry(term: str, session_factory) -> tuple["BannerSession", SearchResult]:
     """
-    Extrae todas las carreras de un período. Devuelve
-    {carrera: {"sections": [...], "failed_codes": [...]}} y deja cada
-    carrera en output/raw/banner_{carrera}_{periodo}.json -- SIEMPRE, aunque
-    venga vacía, para que un "0 secciones" quede explícito y no se confunda
-    con un archivo viejo de otra corrida.
+    Búsqueda por campus con UN reintento en sesión nueva si Banner devuelve
+    0 secciones. Devuelve la sesión abierta (se reutiliza para
+    getRestrictions) y el resultado; el llamador cierra la sesión.
+    """
+    sess = session_factory(term)
+    try:
+        sess.login()
+        result = sess.search_campus()
+    except Exception:
+        sess.close()
+        raise
+    if result.total_count > 0:
+        return sess, result
+
+    log.warning(f"  ⚠ {term}: Banner devolvió 0 secciones de Coto; se reintenta con una sesión nueva")
+    sess.close()
+    sess = session_factory(term)
+    try:
+        sess.login()
+        return sess, sess.search_campus()
+    except Exception:
+        sess.close()
+        raise
+
+
+def extract_term(term: str, session_factory=BannerSession) -> dict:
+    """
+    Extrae TODAS las secciones del Campus Coto de un período y decide a qué
+    carreras pertenece cada una.
+
+    Devuelve {"sections": [...], "complete": bool, "problems": [...]}:
+    - complete=False si la búsqueda falló o trajo menos filas que
+      totalCount. populate_db NO marca 'agotada' nada en ese caso (un
+      resultado incompleto no prueba que una sección desapareció).
+    - problems: textos para el log/resumen.
+
+    Deja en output/raw/:
+    - banner_{periodo}.json: las secciones cargables (lo que lee el modo
+      standalone de populate_db). SIEMPRE se escribe, aunque venga vacío.
+    - banner_report_{periodo}.json: qué se cargó, qué se omitió y por qué,
+      qué cursos ofertados no calzan con la malla y qué códigos de
+      programa de Banner no tienen carrera en SIHA.
+
+    session_factory: inyectable para tests (un doble de BannerSession).
     """
     log.info("=" * 60)
     log.info(f"Banner Connector (Campus Coto) — período {term}")
     log.info("=" * 60)
 
-    result: dict[str, dict] = {}
-    total = 0
-    for program, subjects in SUBJECTS_BY_PROGRAM.items():
-        sections, failed_codes = extract_program(program, subjects, term)
-        result[program] = {"sections": sections, "failed_codes": failed_codes}
-        path = OUTPUT_RAW_DIR / f"banner_{program}_{term}.json"
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(sections, f, ensure_ascii=False, indent=2)
-        if sections:
-            log.info(f"  ✓ {path} ({len(sections)} secciones)")
-        else:
-            log.warning(f"  ⚠ {program} {term}: sin secciones")
-        total += len(sections)
+    syllabus = _load_syllabus()
+    report = _ReportBuilder(term, syllabus)
+    problems: list[str] = []
+    sections: list[dict] = []
+    complete = True
+    total_count = 0
 
-    log.info(f"\n✓ {term} COMPLETADO — {total} secciones totales")
-    return result
+    try:
+        sess, result = _search_campus_with_retry(term, session_factory)
+    except Exception as e:
+        log.warning(f"  ⚠ {term}: búsqueda por campus falló: {e}")
+        return _finish(term, [], False, [f"búsqueda por campus falló: {e}"], report, 0)
+
+    try:
+        total_count = result.total_count
+        if total_count == 0:
+            # Un período solo llega aquí si el descubrimiento ya contó
+            # secciones de Coto (terms.count_coto_sections > 0). Un 0 ahora
+            # es Banner fallando, no un campus vacío: visto el 3/dic/2026,
+            # 0 a las 22:14 y 125 a las 22:21 con la misma consulta.
+            complete = False
+            problems.append("Banner devolvió 0 secciones de Coto dos veces seguidas")
+        rows = [r for r in result.rows if CAMPUS_COTO_FILTER_TEXT in (r.get("campusDescription") or "")]
+        unique: dict[str, dict] = {}
+        for row in rows:
+            crn = str(row.get("courseReferenceNumber") or "")
+            if crn:
+                unique.setdefault(crn, row)
+
+        if len(result.rows) != total_count:
+            complete = False
+            problems.append(f"Banner anunció {total_count} secciones y llegaron {len(result.rows)}")
+        if len(unique) != len(result.rows):
+            # Filas de otro campus o NRC repetidos: no debería pasar con
+            # txt_campus=BC; si pasa, el filtro de campus cambió de sentido.
+            problems.append(f"{len(result.rows) - len(unique)} filas descartadas (otro campus o NRC repetido)")
+
+        log.info(f"▶ {term}: {len(unique)} secciones de Coto (totalCount {total_count})")
+
+        for crn, row in sorted(unique.items()):
+            code = _course_code(row)
+            title = unescape(row.get("courseTitle") or "")
+            scope: ProgramScope | None
+            try:
+                scope = resolve_scope(_parse_restrictions(sess.get_restrictions(crn)))
+            except Exception as e:
+                scope = None
+                report.restriction_errors.append({"nrc": crn, "codigo": code, "error": str(e)})
+                log.warning(f"  ⚠ {code} NRC {crn}: getRestrictions falló ({e}); se conserva la metadata previa")
+            time.sleep(RESTRICTIONS_PAUSE_SECONDS)
+
+            decision = decide_section(code, scope, syllabus)
+            report.add(code, title, crn, scope, decision)
+            if decision.include:
+                sections.append(_build_section(row, code, scope, restrictions_error=scope is None))
+            log.debug(f"    {code} NRC {crn}: {decision.reason} {scope.programs if scope else ''}")
+
+        if report.restriction_errors:
+            problems.append(f"{len(report.restriction_errors)} NRC sin restricciones (getRestrictions falló)")
+    finally:
+        sess.close()
+
+    return _finish(term, sections, complete, problems, report, total_count)
+
+
+def _finish(term: str, sections: list[dict], complete: bool, problems: list[str],
+            report: _ReportBuilder, total_count: int) -> dict:
+    with open(OUTPUT_RAW_DIR / f"banner_{term}.json", "w", encoding="utf-8") as f:
+        json.dump(sections, f, ensure_ascii=False, indent=2)
+    report_data = report.to_dict(total_count, len(sections), complete, problems)
+    with open(OUTPUT_RAW_DIR / f"banner_report_{term}.json", "w", encoding="utf-8") as f:
+        json.dump(report_data, f, ensure_ascii=False, indent=2)
+
+    for problem in problems:
+        log.warning(f"  ⚠ {term}: {problem}")
+    for program, courses in report_data["fuera_de_malla"].items():
+        detail = ", ".join(
+            c["codigo"] + (f" (≈ {c['posible_codigo_en_malla']} en la malla)" if c["posible_codigo_en_malla"] else "")
+            for c in courses
+        )
+        log.info(f"  ℹ {term}/{program}: ofertados fuera de la malla: {detail}")
+    if report_data["programas_banner_sin_mapear"]:
+        log.info(f"  ℹ {term}: programas de Banner sin carrera en SIHA: "
+                 f"{', '.join(report_data['programas_banner_sin_mapear'])}")
+    log.info(f"✓ {term}: {len(sections)} secciones cargables "
+             f"({'completa' if complete else 'INCOMPLETA'})")
+    return {"sections": sections, "complete": complete, "problems": problems}
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("Uso: python -m extractors.banner_connector <periodo>  (ej. 202620)")
+        sys.exit("Uso: python -m extractors.banner_connector <periodo>  (ej. 202710)")
     extract_term(sys.argv[1])

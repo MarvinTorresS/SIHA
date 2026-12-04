@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import { getDirectCorequisites } from "./prerrequisito.service";
+import { isSectionVisibleToCareer } from "./seccion-visibilidad";
 import {
   buildEligibilityContext,
   evaluateCourse,
@@ -598,11 +599,12 @@ export async function getOfertaCiclo(
   // ausente/null = sección sin scope conocido, se muestra a cualquier
   // carrera (mismo criterio que usa el MERGE en populate_db.py para no
   // perder secciones huérfanas de metadata).
-  const secciones = todasLasSecciones.filter((s) => {
-    const metadata = s.metadata as Record<string, unknown> | null;
-    const bannerProgram = metadata?.banner_program;
-    return !bannerProgram || bannerProgram === estudiante.carrera.sigla;
-  });
+  //
+  // Desde el 3/dic/2026 una sección puede ser de varias carreras
+  // (metadata.banner_programs): la regla vive en isSectionVisibleToCareer.
+  const secciones = todasLasSecciones.filter((s) =>
+    isSectionVisibleToCareer(s.metadata, estudiante.carrera.sigla)
+  );
 
   const seccionesPorCurso = new Map<string, typeof secciones>();
   for (const s of secciones) {

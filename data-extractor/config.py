@@ -85,13 +85,31 @@ CAMPUS_COTO_FILTER_TEXT = "Campus Coto"
 #
 # BA-ADMINI / BA-INGLES confirmados el 11/jul/2026 con getRestrictions
 # real (CRN 51371/ETA400 y CRN 50927/LLH401, Campus Coto, ciclo 202620).
+#
+# LI-TOPOGR (Lic Topografía y Geodesia) visto el 3/dic/2026 en las
+# restricciones de MAT003 "Cálculo II" (NRC 41767, 202710), junto a
+# BA-TOPOGR. Se mapea a "topo": si una sección SOLO admite LI-TOPOGR y su
+# curso no está en la malla, igual queda fuera de la oferta (la API solo
+# muestra cursos de curso_carrera), así que el mapeo no puede colar cursos
+# ajenos; y si el curso sí está en la malla, el estudiante debe verlo.
+#
+# Una sección puede admitir VARIAS carreras (ej. LIX410 NRC 41663 admite
+# BA-ADMINI, BA-PLANIF, BA-TECOMCD y BA-TOPOGR): se asigna a TODAS las que
+# estén en este mapa, nunca solo a la primera. Los códigos que no estén
+# aquí (ej. BA-PLANIF, DI-INFORM) se ignoran y se reportan en
+# output/raw/banner_report_{periodo}.json para decidir si mapearlos.
 BANNER_PROGRAM_TO_CARRERA: dict[str, str] = {
     "BA-INFORM":  "isi",
     "BA-TOPOGR":  "topo",
+    "LI-TOPOGR":  "topo",
     "BA-TECOMCD": "itecad",
     "BA-ADMINI":  "adm",
     "BA-INGLES":  "ingles",
 }
+
+# Prefijos de Estudios Generales (EGF/EGC/EGS/EGA): no viven en ninguna
+# malla con su código real, así que se cargan aunque no estén en el Excel.
+GENERAL_SUBJECTS: frozenset[str] = frozenset({"EGF", "EGC", "EGS", "EGA"})
 
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 # Cabeceras comunes para simular un navegador real y evitar bloqueos básicos.

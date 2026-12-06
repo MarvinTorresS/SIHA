@@ -3,7 +3,13 @@ import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { estudianteService } from "@/services/estudiante.service"
 import { ApiError } from "@/services/api"
-import { accionAprobado, codigoParaAprobar, desmarcarVuelveACursando, progresoCiclo } from "@/lib/malla"
+import {
+  accionAprobado,
+  agruparSlotsPorTipo,
+  codigoParaAprobar,
+  desmarcarVuelveACursando,
+  progresoCiclo,
+} from "@/lib/malla"
 import type { CursoConProgreso, MallaProgresoResponse, SemestreProgreso } from "@/types/estudiante"
 
 /** Un solo toast a la vez para estas acciones: si el estudiante marca 10
@@ -23,7 +29,7 @@ function nombreVisible(curso: CursoConProgreso) {
 /**
  * Todo lo de "marcar aprobado" en la Malla, en un solo hook:
  * - toggle de un curso (o abrir el selector si es un slot vacío),
- * - panel "Marcar los N que faltan" de un ciclo (revisar y confirmar),
+ * - "Marcar ciclo completo" (y abrir el selector con los espacios vacíos),
  * - Deshacer en el toast, y un mensaje especial al completar un ciclo.
  *
  * Regla central: el inverso de cada acción depende de cómo estaba el
@@ -34,13 +40,12 @@ function nombreVisible(curso: CursoConProgreso) {
 export function useAprobados(carnet: string | undefined, progreso: MallaProgresoResponse | undefined) {
   const queryClient = useQueryClient()
   const [pendientes, setPendientes] = useState<Set<string>>(new Set())
-  // Sheet de "¿cuál curso aprobaste?" para slots GEN{n}/OPT{n}; null = cerrado.
-  const [slotAbierto, setSlotAbierto] = useState<string | null>(null)
-  // Panel "Marcar los N que faltan": se guarda solo el id del ciclo y el
-  // semestre se deriva de `progreso`, así el panel nunca muestra datos
-  // viejos después de un refetch.
-  const [cicloPanelId, setCicloPanelId] = useState<string | null>(null)
-  const cicloPanel = progreso?.semestres.find((s) => s.cicloId === cicloPanelId) ?? null
+  // Selector de Generales/Optativas como COLA de grupos de slots: el
+  // primero es el que está abierto. Tocar una tarjeta encola [ese slot];
+  // "Marcar ciclo completo" encola los vacíos del ciclo agrupados por tipo
+  // ([GEN1, GEN2], luego [OPT1]) y al cerrar uno se abre el siguiente.
+  const [colaSelector, setColaSelector] = useState<string[][]>([])
+  const slotsAbiertos = colaSelector[0] ?? []
 
   const invalidar = () => queryClient.invalidateQueries({ queryKey: ["malla-progreso", carnet] })
 
@@ -154,7 +159,7 @@ export function useAprobados(carnet: string | undefined, progreso: MallaProgreso
   async function toggle(curso: CursoConProgreso) {
     if (!carnet || pendientes.has(curso.codigo)) return
     if (accionAprobado(curso) === "abrir-selector") {
-      setSlotAbierto(curso.codigo)
+      setColaSelector([[curso.codigo]])
       return
     }
     if (curso.estado === "aprobado") await quitar(curso)
@@ -162,53 +167,50 @@ export function useAprobados(carnet: string | undefined, progreso: MallaProgreso
   }
 
   /**
-   * Confirma el panel del ciclo: aprueba de un golpe los cursos que el
-   * estudiante dejó seleccionados (los cursando vienen preseleccionados).
+   * "Marcar ciclo completo", en dos partes:
+   * 1. Aprueba de un golpe lo marcable directo: cursos normales y las
+   *    generales/optativas que se están cursando (slot ya ocupado).
+   * 2. Si quedan espacios de Generales/Optativas VACÍOS (aprobados en otro
+   *    ciclo, sin curso asignado), abre el selector lateral con todos ellos
+   *    para elegir de una vez cuáles se aprobaron -- no se pueden marcar a
+   *    ciegas porque hay que saber CUÁL curso real fue.
    */
-  async function marcarCursos(semestre: SemestreProgreso, cursos: CursoConProgreso[]) {
-    if (!carnet || cursos.length === 0) return
-    const { aprobados, total, requierenSelector, nombresSelector } = progresoCiclo(semestre)
-    const codigos = cursos.map((c) => c.codigo)
-    const cantidad = `${cursos.length} ${cursos.length === 1 ? "curso aprobado" : "cursos aprobados"}`
-    const quedaCompleto = aprobados + cursos.length === total
-    const sinMarcar = total - aprobados - cursos.length - requierenSelector
+  async function marcarCiclo(semestre: SemestreProgreso) {
+    if (!carnet) return
+    const { marcables, slotsVacios } = progresoCiclo(semestre)
+    const grupos = agruparSlotsPorTipo(slotsVacios)
 
-    try {
-      await ejecutar(codigos, () => Promise.all(cursos.map(aprobar)))
-      setCicloPanelId(null)
-      // Solo se celebra "completo" si de verdad quedó completo; si no, se
-      // dice qué falta (y dónde).
-      const detalle = quedaCompleto
-        ? `${cantidad}.`
-        : requierenSelector > 0
-          ? `Falta elegir qué curso aprobaste en: ${nombresSelector.join(", ")}.`
-          : `${sinMarcar} ${sinMarcar === 1 ? "queda" : "quedan"} sin marcar.`
-      toast.success(quedaCompleto ? `¡${semestre.cicloNombre} completo!` : `${cantidad} en ${semestre.cicloNombre}`, {
-        id: TOAST_ID,
-        description: detalle,
-        action: {
-          label: "Deshacer",
-          onClick: () => void ejecutar(codigos, () => Promise.all(cursos.map(revertirAprobar))),
-        },
-      })
-    } catch (err) {
-      toast.error(mensajeError(err, "No se pudo marcar el ciclo. Intenta de nuevo."), { id: TOAST_ID })
+    if (marcables.length > 0) {
+      const codigos = marcables.map((c) => c.codigo)
+      const cantidad = `${marcables.length} ${marcables.length === 1 ? "curso aprobado" : "cursos aprobados"}`
+      try {
+        await ejecutar(codigos, () => Promise.all(marcables.map(aprobar)))
+        // Solo se celebra "completo" si de verdad quedó completo; si no, se
+        // dice qué falta (el selector ya se está abriendo al lado).
+        toast.success(grupos.length === 0 ? `¡${semestre.cicloNombre} completo!` : `${cantidad} en ${semestre.cicloNombre}`, {
+          id: TOAST_ID,
+          description: grupos.length === 0 ? `${cantidad}.` : "Ahora elegí cuáles Generales u Optativas aprobaste.",
+          action: {
+            label: "Deshacer",
+            onClick: () => void ejecutar(codigos, () => Promise.all(marcables.map(revertirAprobar))),
+          },
+        })
+      } catch (err) {
+        toast.error(mensajeError(err, "No se pudo marcar el ciclo. Intenta de nuevo."), { id: TOAST_ID })
+        return
+      }
     }
+
+    if (grupos.length > 0) setColaSelector(grupos)
   }
 
   return {
     toggle,
-    marcarCursos,
+    marcarCiclo,
     estaPendiente: (codigo: string) => pendientes.has(codigo),
-    slotAbierto,
-    setSlotAbierto,
-    cicloPanel,
-    abrirPanelCiclo: (semestre: SemestreProgreso) => setCicloPanelId(semestre.cicloId),
-    cerrarPanelCiclo: () => setCicloPanelId(null),
-    /** Desde el panel del ciclo: cierra el panel y abre el selector del slot. */
-    elegirCursoDeSlot: (slotCodigo: string) => {
-      setCicloPanelId(null)
-      setSlotAbierto(slotCodigo)
-    },
+    /** Slots del selector abierto ([] = cerrado). */
+    slotsAbiertos,
+    /** Cierra el grupo actual; si hay otro en cola (ej. OPT tras GEN), se abre. */
+    cerrarSelector: () => setColaSelector((cola) => cola.slice(1)),
   }
 }

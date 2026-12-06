@@ -15,9 +15,9 @@ interface CicloSectionProps {
  * Un ciclo de la malla: encabezado con su avance + barra de acción + cursos.
  *
  * - Pareto / Tesler: la mayoría de estudiantes terminó ciclos ENTEROS. En
- *   vez de 6 clics, "Marcar los N que faltan" abre un panel con todo ya
- *   seleccionado (incluidas las generales/optativas que se están
- *   cursando): un toque para confirmar, o desmarcar lo que no se aprobó.
+ *   vez de 6 clics, "Marcar ciclo completo" lo hace en uno (incluidas las
+ *   generales/optativas que se están cursando) y, si quedan espacios de
+ *   Generales/Optativas vacíos, abre el selector para elegirlos de una vez.
  * - Reconocer en vez de recordar: "4/6" y la barrita muestran cuánto falta
  *   sin abrir el ciclo; "Completo ✓" se ve de lejos.
  * - Proximidad: la acción masiva vive DENTRO del ciclo al que afecta.
@@ -26,6 +26,8 @@ export function CicloSection({ semestre, onMarcarCiclo, marcandoCiclo, children 
   const catalogo = esCicloCatalogo(semestre.cicloId)
   const { aprobados, total, completo, marcables, requierenSelector } = progresoCiclo(semestre)
   const porcentaje = total > 0 ? Math.round((aprobados / total) * 100) : 0
+  // Lo que el botón del ciclo resuelve: marcables directo + slots vacíos.
+  const cubiertos = marcables.length + requierenSelector
   const creditos = semestre.cursos.reduce((sum, c) => sum + Number(c.creditos), 0)
 
   return (
@@ -97,22 +99,22 @@ export function CicloSection({ semestre, onMarcarCiclo, marcandoCiclo, children 
                   </>
                 )}
               </p>
-              {marcables.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="gap-1.5 max-md:h-9"
-                  disabled={marcandoCiclo}
-                  onClick={() => onMarcarCiclo(semestre)}
-                >
-                  <CheckCheck className="size-4" />
-                  {marcables.length === total - aprobados
-                    ? "Marcar ciclo completo"
-                    : marcables.length === 1
-                      ? "Marcar el que falta"
-                      : `Marcar los ${marcables.length} que faltan`}
-                </Button>
-              )}
+              {/* Cubre también los espacios vacíos de Generales/Optativas:
+                  el botón los resuelve abriendo el selector lateral. */}
+              <Button
+                size="sm"
+                variant="outline"
+                className="gap-1.5 max-md:h-9"
+                disabled={marcandoCiclo}
+                onClick={() => onMarcarCiclo(semestre)}
+              >
+                <CheckCheck className="size-4" />
+                {cubiertos === total - aprobados
+                  ? "Marcar ciclo completo"
+                  : cubiertos === 1
+                    ? "Marcar el que falta"
+                    : `Marcar los ${cubiertos} que faltan`}
+              </Button>
             </div>
           )
         )}

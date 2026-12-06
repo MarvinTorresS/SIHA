@@ -99,6 +99,8 @@ export interface ProgresoCiclo {
   requierenSelector: number
   /** Nombres de esos slots (ej. "Estudios Generales II"), para mensajes. */
   nombresSelector: string[]
+  /** Los slots vacíos mismos: "Marcar ciclo completo" abre el selector con ellos. */
+  slotsVacios: CursoConProgreso[]
 }
 
 export function progresoCiclo(semestre: SemestreProgreso): ProgresoCiclo {
@@ -113,5 +115,17 @@ export function progresoCiclo(semestre: SemestreProgreso): ProgresoCiclo {
     marcables: catalogo ? [] : pendientes.filter(esMarcableDirecto),
     requierenSelector: catalogo ? 0 : conSelector.length,
     nombresSelector: catalogo ? [] : conSelector.map((c) => c.nombre),
+    slotsVacios: catalogo ? [] : conSelector,
   }
+}
+
+/**
+ * Agrupa slots vacíos por tipo (GEN / OPT), en ese orden: el selector
+ * muestra UN catálogo a la vez (Generales u Optativas), así que un ciclo
+ * con espacios de ambos tipos se resuelve en dos pasos. Devuelve códigos.
+ */
+export function agruparSlotsPorTipo(slots: CursoConProgreso[]): string[][] {
+  const generales = slots.filter((s) => /^GEN\d+_/.test(s.codigo)).map((s) => s.codigo)
+  const optativas = slots.filter((s) => !/^GEN\d+_/.test(s.codigo)).map((s) => s.codigo)
+  return [generales, optativas].filter((grupo) => grupo.length > 0)
 }

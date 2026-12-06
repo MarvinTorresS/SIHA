@@ -5,7 +5,6 @@ import { AvancePanel } from "@/components/malla/AvancePanel"
 import { CicloSection } from "@/components/malla/CicloSection"
 import { CursoPlanCard } from "@/components/malla/CursoPlanCard"
 import { LeyendaAreas, LeyendaLineasResaltado } from "@/components/malla/MallaLeyendas"
-import { MarcarCicloSheet } from "@/components/malla/MarcarCicloSheet"
 import { MallaCursoCard } from "@/components/malla/MallaCursoCard"
 import { PrerequisiteLinesOverlay } from "@/components/malla/PrerequisiteLinesOverlay"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
@@ -210,7 +209,7 @@ export function MallaPage() {
                 <CicloSection
                   key={semestre.cicloId}
                   semestre={semestre}
-                  onMarcarCiclo={aprobados.abrirPanelCiclo}
+                  onMarcarCiclo={aprobados.marcarCiclo}
                   marcandoCiclo={semestre.cursos.some((c) => aprobados.estaPendiente(c.codigo))}
                 >
                   <div className={GRID}>
@@ -238,22 +237,12 @@ export function MallaPage() {
         <PrerequisiteLinesOverlay active={!!prereqHighlight.activeCourseCode} lines={prereqHighlight.lines} />
       </main>
 
-      <MarcarCicloSheet
-        semestre={aprobados.cicloPanel}
-        guardando={aprobados.cicloPanel?.cursos.some((c) => aprobados.estaPendiente(c.codigo)) ?? false}
-        onOpenChange={(open) => {
-          if (!open) aprobados.cerrarPanelCiclo()
-        }}
-        onConfirmar={aprobados.marcarCursos}
-        onElegirSlot={aprobados.elegirCursoDeSlot}
-      />
-
       {estudiante && (
         <AsignarCursoRealSheet
           carnet={estudiante.carnet}
-          slotCodigo={aprobados.slotAbierto}
+          slots={aprobados.slotsAbiertos}
           onOpenChange={(open) => {
-            if (!open) aprobados.setSlotAbierto(null)
+            if (!open) aprobados.cerrarSelector()
           }}
         />
       )}

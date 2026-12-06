@@ -22,6 +22,10 @@ interface AprobadoActionProps {
  * - Conexión uniforme: aprobado usa el mismo verde que la insignia
  *   "Aprobado", el progreso del ciclo y "En tu horario" de Mis Cursos.
  * - Ley de Fitts: franja ancha y alta (40px en celular) = blanco fácil.
+ *
+ * El verde depende SOLO de curso.estado === "aprobado" (una sola fuente
+ * de verdad). La acción decide qué pasa al tocar, nunca cómo se pinta:
+ * un slot ocupado por un curso que se está cursando dice "Marcar aprobado".
  */
 export function AprobadoAction({ curso, pendiente, onToggle }: AprobadoActionProps) {
   const aprobado = curso.estado === "aprobado"
@@ -39,7 +43,7 @@ export function AprobadoAction({ curso, pendiente, onToggle }: AprobadoActionPro
       <span className="sm:hidden">Elegir curso</span>
       <span className="hidden sm:inline">Elegir cuál aprobé</span>
     </>
-  ) : aprobado || accion === "desasignar-slot" ? (
+  ) : aprobado ? (
     <>
       <CheckCircle2 className="size-4 shrink-0" />
       <span className="truncate">Aprobado{curso.nota ? ` · ${curso.nota}` : ""}</span>
@@ -56,7 +60,7 @@ export function AprobadoAction({ curso, pendiente, onToggle }: AprobadoActionPro
     ? "bg-muted/60 text-muted-foreground"
     : accion === "abrir-selector"
       ? "border border-dashed border-border text-foreground hover:bg-muted/60"
-      : aprobado || accion === "desasignar-slot"
+      : aprobado
         ? "bg-success-bg text-success hover:bg-success-bg/70"
         : "bg-muted/60 text-foreground hover:bg-muted"
 

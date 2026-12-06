@@ -28,6 +28,14 @@ export const estudianteService = {
     return api.delete<void>(`/estudiantes/${carnet}/historial/${codigoCurso}`)
   },
   /**
+   * PATCH /api/estudiantes/{carnet}/historial/{codigoCurso} -- un curso
+   * matriculado que se marcó aprobado vuelve a "cursando" sin perder su
+   * sección (Deshacer y desmarcar en la Malla).
+   */
+  volverACursando(carnet: string, codigoCurso: string) {
+    return api.patch<void>(`/estudiantes/${carnet}/historial/${codigoCurso}`, { estado: "cursando" })
+  },
+  /**
    * POST /api/estudiantes/{carnet}/matricula -- confirma el borrador de
    * Mis Cursos: cada NRC pasa su curso a "cursando" en el historial.
    */

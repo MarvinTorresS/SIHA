@@ -15,8 +15,9 @@ interface CicloSectionProps {
  * Un ciclo de la malla: encabezado con su avance + barra de acción + cursos.
  *
  * - Pareto / Tesler: la mayoría de estudiantes terminó ciclos ENTEROS. En
- *   vez de 6 clics, "Marcar ciclo completo" lo hace en uno (el sistema
- *   absorbe la repetición).
+ *   vez de 6 clics, "Marcar los N que faltan" abre un panel con todo ya
+ *   seleccionado (incluidas las generales/optativas que se están
+ *   cursando): un toque para confirmar, o desmarcar lo que no se aprobó.
  * - Reconocer en vez de recordar: "4/6" y la barrita muestran cuánto falta
  *   sin abrir el ciclo; "Completo ✓" se ve de lejos.
  * - Proximidad: la acción masiva vive DENTRO del ciclo al que afecta.

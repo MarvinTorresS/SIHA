@@ -249,6 +249,70 @@ describe("POST /api/estudiantes/:carnet/matricula", () => {
     }
   });
 
+  it("matricular un Estudio General le asigna el primer espacio GEN libre (cursando, no aprobado)", async () => {
+    const periodoActivo = await prisma.periodo.findFirstOrThrow({ where: { activo: true } });
+    const general = await prisma.curso.findFirstOrThrow({
+      where: { es_general: true, seccion: { some: { id_periodo: periodoActivo.id_periodo } } },
+      include: { seccion: { where: { id_periodo: periodoActivo.id_periodo } } },
+    });
+
+    try {
+      const res = await request(app)
+        .post(`/api/estudiantes/${CARNET_TEST}-MAT/matricula`)
+        .set("Authorization", `Bearer ${token}`)
+        .send({ nrcs: [general.seccion[0].nrc] });
+      expect(res.status).toBe(204);
+
+      const fila = await prisma.historial_curso.findUniqueOrThrow({
+        where: { id_estudiante_id_curso: { id_estudiante: idEstudiante, id_curso: general.id_curso } },
+        include: { slot_malla: true },
+      });
+      // El bug original: el espacio de la malla salía "Aprobado" con solo
+      // matricular. La matrícula ocupa el espacio, pero sigue cursando.
+      expect(fila.estado).toBe("cursando");
+      expect(fila.slot_malla?.codigo).toMatch(/^GEN1_/);
+    } finally {
+      await prisma.historial_curso.deleteMany({
+        where: { id_estudiante: idEstudiante, id_curso: general.id_curso },
+      });
+    }
+  });
+
+  it("marcar aprobado un curso matriculado y volver a 'cursando' conserva la matrícula", async () => {
+    const curso = await prisma.curso.findUniqueOrThrow({ where: { id_curso: idCurso } });
+    const ruta = `/api/estudiantes/${CARNET_TEST}-MAT/historial`;
+
+    // Precondición: el primer test lo dejó matriculado (cursando + sección).
+    const antes = await prisma.historial_curso.findUniqueOrThrow({
+      where: { id_estudiante_id_curso: { id_estudiante: idEstudiante, id_curso: idCurso } },
+    });
+    expect(antes.estado).toBe("cursando");
+
+    const aprobar = await request(app).post(ruta).set("Authorization", `Bearer ${token}`).send({ codigoCurso: curso.codigo });
+    expect(aprobar.status).toBe(204);
+
+    const volver = await request(app)
+      .patch(`${ruta}/${curso.codigo}`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ estado: "cursando" });
+    expect(volver.status).toBe(204);
+
+    const despues = await prisma.historial_curso.findUniqueOrThrow({
+      where: { id_estudiante_id_curso: { id_estudiante: idEstudiante, id_curso: idCurso } },
+    });
+    expect(despues.estado).toBe("cursando");
+    expect(despues.id_seccion).toBe(antes.id_seccion);
+    expect(despues.id_periodo).toBe(antes.id_periodo);
+  });
+
+  it("PATCH historial responde 400 con un estado distinto de 'cursando'", async () => {
+    const res = await request(app)
+      .patch(`/api/estudiantes/${CARNET_TEST}-MAT/historial/CUALQUIERA`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ estado: "aprobado" });
+    expect(res.status).toBe(400);
+  });
+
   // NOTA: no hay test de integración equivalente para el tope de optativas
   // (mismo mecanismo, ver esOptativaCatalogo/TopeOptativasMatriculaError en
   // estudiante.service.ts) porque el fixture de datos real de este entorno

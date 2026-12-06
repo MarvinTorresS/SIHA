@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { getDirectCorequisites } from "./prerrequisito.service";
 import { isSectionVisibleToCareer } from "./seccion-visibilidad";
 import {
@@ -131,6 +131,63 @@ function esOptativaCatalogo(curso: {
   es_general: boolean;
 }): boolean {
   return curso.ciclo_id === "Opt" && !curso.es_optativo && !curso.es_general;
+}
+
+/**
+ * Qué tipo de espacio de la malla llena un curso REAL: GEN para un
+ * Estudios Generales, OPT para una electiva del catálogo, null para un
+ * curso normal (que ya es su propia tarjeta en la malla).
+ */
+function tipoDeSlotParaCursoReal(curso: {
+  ciclo_id: string;
+  es_optativo: boolean;
+  es_general: boolean;
+}): "GEN" | "OPT" | null {
+  if (curso.es_general) return "GEN";
+  if (esOptativaCatalogo(curso)) return "OPT";
+  return null;
+}
+
+/**
+ * Primer espacio GEN{n}/OPT{n} libre de la carrera del estudiante, en
+ * orden numérico por código (GEN1 < GEN2 < GEN10) -- el mismo orden que
+ * usan backfill-slot-malla.ts y la red de seguridad de getMallaProgreso,
+ * para que los tres caminos coincidan.
+ *
+ * Un espacio está ocupado si alguna fila del historial apunta a él vía
+ * id_slot_malla, o si el propio espacio tiene fila (caso legacy: se
+ * marcó el placeholder directo, ver backfill Caso 2). Recibe el cliente
+ * de la transacción para ver lo que el mismo lote ya asignó (matricular
+ * 2 generales juntas no debe darles el mismo espacio).
+ * Devuelve null si no queda ninguno (el tope ya lo valida antes).
+ */
+async function buscarSlotLibre(
+  client: Prisma.TransactionClient,
+  idEstudiante: number,
+  idCarrera: number,
+  tipo: "GEN" | "OPT"
+): Promise<number | null> {
+  const patron = new RegExp(`^${tipo}\\d+_`);
+  const espacios = await client.curso_carrera.findMany({
+    where: { id_carrera: idCarrera, curso: { codigo: { startsWith: tipo } } },
+    include: { curso: true },
+  });
+  const historial = await client.historial_curso.findMany({
+    where: { id_estudiante: idEstudiante },
+    select: { id_curso: true, id_slot_malla: true },
+  });
+
+  const ocupados = new Set<number>();
+  for (const fila of historial) {
+    ocupados.add(fila.id_curso);
+    if (fila.id_slot_malla !== null) ocupados.add(fila.id_slot_malla);
+  }
+
+  const libre = espacios
+    .map((cc) => cc.curso)
+    .filter((c) => patron.test(c.codigo) && !ocupados.has(c.id_curso))
+    .sort((a, b) => a.codigo.localeCompare(b.codigo, undefined, { numeric: true }))[0];
+  return libre?.id_curso ?? null;
 }
 
 /**
@@ -843,19 +900,23 @@ export async function confirmarMatricula(
         );
       }
 
-      if (curso.es_general) {
-        const yaEnHistorial = await tx.historial_curso.findUnique({
-          where: {
-            id_estudiante_id_curso: {
-              id_estudiante: estudiante.id_estudiante,
-              id_curso: curso.id_curso,
-            },
+      // Fila previa del curso (si existe): se lee UNA vez y se reusa para
+      // el tope de generales/optativas y para decidir si hace falta
+      // asignarle un espacio GEN{n}/OPT{n} de la malla.
+      const filaPrevia = await tx.historial_curso.findUnique({
+        where: {
+          id_estudiante_id_curso: {
+            id_estudiante: estudiante.id_estudiante,
+            id_curso: curso.id_curso,
           },
-        });
+        },
+      });
+
+      if (curso.es_general) {
         // Solo cuenta contra el tope si es un general NUEVO -- re-elegir
         // otra sección de un general que ya está "cursando" no debe
         // bloquearse por el tope que él mismo ya ocupa.
-        if (!yaEnHistorial) {
+        if (!filaPrevia) {
           if (generalesActuales >= MAXIMO_GENERALES_MATRICULA) {
             throw new TopeGeneralesMatriculaError(
               `Ya tienes ${MAXIMO_GENERALES_MATRICULA} Estudios Generales aprobados o cursando -- no puedes matricular otro`
@@ -866,17 +927,9 @@ export async function confirmarMatricula(
       }
 
       if (esOptativaCatalogo(curso)) {
-        const yaEnHistorial = await tx.historial_curso.findUnique({
-          where: {
-            id_estudiante_id_curso: {
-              id_estudiante: estudiante.id_estudiante,
-              id_curso: curso.id_curso,
-            },
-          },
-        });
         // Mismo criterio que generales: solo cuenta contra el tope si es
         // una optativa NUEVA, no un cambio de sección de una ya cursando.
-        if (!yaEnHistorial) {
+        if (!filaPrevia) {
           if (optativasActuales >= maximoOptativas) {
             throw new TopeOptativasMatriculaError(
               `Ya tienes ${maximoOptativas} optativas aprobadas o cursando -- no puedes matricular otra`
@@ -885,6 +938,18 @@ export async function confirmarMatricula(
           optativasActuales++;
         }
       }
+
+      // Un general u optativa matriculado ocupa un espacio GEN{n}/OPT{n}
+      // de la malla desde YA, guardado en id_slot_malla (ver V9). Antes
+      // la matrícula no lo guardaba y la malla lo deducía por orden: la
+      // optativa nunca aparecía en su espacio y el general aparecía
+      // con un estado ambiguo. Un cambio de sección conserva el espacio
+      // que ya tenía (filaPrevia.id_slot_malla no nulo).
+      const tipoSlot = tipoDeSlotParaCursoReal(curso);
+      const idSlotMalla =
+        tipoSlot && !filaPrevia?.id_slot_malla
+          ? await buscarSlotLibre(tx, estudiante.id_estudiante, estudiante.id_carrera, tipoSlot)
+          : null;
 
       await tx.historial_curso.upsert({
         where: {
@@ -899,12 +964,16 @@ export async function confirmarMatricula(
           estado: "cursando",
           id_seccion: seccion.id_seccion,
           id_periodo: periodo.id_periodo,
+          id_slot_malla: idSlotMalla,
         },
         update: {
           estado: "cursando",
           id_seccion: seccion.id_seccion,
           id_periodo: periodo.id_periodo,
           actualizado_en: new Date(),
+          // Solo se escribe si se resolvió uno nuevo: nunca se pisa un
+          // espacio ya asignado con null.
+          ...(idSlotMalla !== null ? { id_slot_malla: idSlotMalla } : {}),
         },
       });
     }
@@ -1070,8 +1139,12 @@ export async function obtenerOpcionesParaSlot(
     };
   }
 
+  // "Usado" = ya llena OTRO espacio de la malla. Un curso en el historial
+  // sin espacio (ej. cursando, de antes de que la matrícula lo guardara)
+  // sí se ofrece: elegirlo aquí lo marca aprobado y lo ata a este espacio
+  // (misma regla que asignarCursoRealASlot).
   const historial = await prisma.historial_curso.findMany({
-    where: { id_estudiante: estudiante.id_estudiante },
+    where: { id_estudiante: estudiante.id_estudiante, id_slot_malla: { not: null } },
   });
   const idsCursosUsados = new Set(historial.map((h) => h.id_curso));
 
@@ -1216,7 +1289,15 @@ export async function asignarCursoRealASlot(
       },
     },
   });
-  if (yaUsadoEnOtroSlot && yaUsadoEnOtroSlot.id_slot_malla !== slot.id_curso) {
+  // "Otro slot" exige un slot REAL distinto: una fila con id_slot_malla
+  // null (ej. una matrícula previa a que la matrícula guardara el espacio)
+  // no está en ningún slot -- antes `null !== slot.id_curso` daba true y
+  // se rechazaba con este error al elegirla.
+  if (
+    yaUsadoEnOtroSlot &&
+    yaUsadoEnOtroSlot.id_slot_malla !== null &&
+    yaUsadoEnOtroSlot.id_slot_malla !== slot.id_curso
+  ) {
     throw new CursoYaAsignadoAOtroSlotError(
       `Ese curso ya está asignado a otro slot de tu malla`
     );
@@ -1435,6 +1516,53 @@ export async function desmarcarCurso(
       id_estudiante: estudiante.id_estudiante,
       id_curso: curso.id_curso,
     },
+  });
+}
+
+/**
+ * Devuelve a "cursando" un curso que el estudiante marcó "aprobado"
+ * mientras lo tenía matriculado. Es el inverso exacto de marcarlo
+ * aprobado desde la Malla: marcarCursoAprobado solo cambia `estado` y
+ * conserva id_seccion/id_periodo/id_slot_malla, así que volver atrás
+ * es cambiar `estado` de nuevo, sin perder la matrícula.
+ *
+ * Distinto de desmarcarCurso (DELETE), que borra la fila: en la Malla,
+ * "ya no está aprobado" de un curso matriculado significa "lo sigo
+ * cursando", no "dalo de baja". Solo aplica si la fila conserva su
+ * sección; sin ella no hay matrícula a la cual volver.
+ */
+export async function volverACursando(carnet: string, codigoCurso: string): Promise<void> {
+  const estudiante = await prisma.estudiante.findUnique({ where: { carnet } });
+  if (!estudiante) {
+    throw new EstudianteNoEncontradoError(`No existe un estudiante con carnet ${carnet}`);
+  }
+
+  const curso = await prisma.curso.findUnique({ where: { codigo: codigoCurso } });
+  if (!curso) {
+    throw new CursoNoEncontradoError(`No existe un curso con código ${codigoCurso}`);
+  }
+
+  const fila = await prisma.historial_curso.findUnique({
+    where: {
+      id_estudiante_id_curso: {
+        id_estudiante: estudiante.id_estudiante,
+        id_curso: curso.id_curso,
+      },
+    },
+  });
+
+  // Idempotente: si ya está cursando, no hay nada que hacer.
+  if (fila?.estado === "cursando") return;
+
+  if (!fila || fila.estado !== "aprobado" || fila.id_seccion === null) {
+    throw new CursoNoMarcableError(
+      `El curso ${codigoCurso} no tiene una matrícula a la cual volver`
+    );
+  }
+
+  await prisma.historial_curso.update({
+    where: { id_historial: fila.id_historial },
+    data: { estado: "cursando", actualizado_en: new Date() },
   });
 }
 

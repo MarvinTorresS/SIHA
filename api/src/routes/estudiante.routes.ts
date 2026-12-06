@@ -5,6 +5,7 @@ import {
   confirmarMatricula,
   marcarCursoAprobado,
   desmarcarCurso,
+  volverACursando,
   getSeccionesCursando,
   getPeriodosHorario,
   obtenerOpcionesParaSlot,
@@ -273,6 +274,44 @@ estudianteRouter.delete(
         return res.status(409).json({ error: err.message });
       }
       console.error("Error en DELETE /estudiantes/:carnet/historial/:codigoCurso", err);
+      return res.status(500).json({ error: "Error interno del servidor" });
+    }
+  }
+);
+
+/**
+ * PATCH /api/estudiantes/:carnet/historial/:codigoCurso
+ * Body: { estado: "cursando" }
+ *
+ * Devuelve a "cursando" un curso matriculado que se marcó aprobado
+ * (Deshacer / desmarcar en la Malla) sin borrar la matrícula -- ver
+ * volverACursando. Es la única transición soportada por ahora; el
+ * body explícito deja la ruta abierta a otras sin cambiar su forma.
+ */
+estudianteRouter.patch(
+  "/estudiantes/:carnet/historial/:codigoCurso",
+  requireAuth,
+  requireOwnCarnet,
+  async (req: Request, res: Response) => {
+    const carnet = req.params.carnet as string;
+    const codigoCurso = req.params.codigoCurso as string;
+    const { estado } = req.body ?? {};
+
+    if (estado !== "cursando") {
+      return res.status(400).json({ error: "Solo se admite estado 'cursando'" });
+    }
+
+    try {
+      await volverACursando(carnet, codigoCurso);
+      return res.status(204).send();
+    } catch (err) {
+      if (err instanceof EstudianteNoEncontradoError || err instanceof CursoNoEncontradoError) {
+        return res.status(404).json({ error: err.message });
+      }
+      if (err instanceof CursoNoMarcableError) {
+        return res.status(409).json({ error: err.message });
+      }
+      console.error("Error en PATCH /estudiantes/:carnet/historial/:codigoCurso", err);
       return res.status(500).json({ error: "Error interno del servidor" });
     }
   }

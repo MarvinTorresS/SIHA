@@ -72,14 +72,18 @@ async function backfillCursoRealSinSlot(tipo: "GEN" | "OPT"): Promise<number> {
       where: { id_estudiante: idEstudiante },
     });
 
-    const idsCursosUsados = new Set(
-      (
-        await prisma.historial_curso.findMany({
-          where: { id_estudiante: idEstudiante },
-          select: { id_curso: true },
-        })
-      ).map((h) => h.id_curso)
-    );
+    // Ocupado = el slot tiene fila propia (Caso 2) O alguna fila ya apunta
+    // a él vía id_slot_malla (asignado por el Sheet o por la matrícula).
+    // Sin lo segundo, re-correr el script después de V9 reasignaba un slot
+    // ya tomado y chocaba con el índice único (id_estudiante, id_slot_malla).
+    const idsCursosUsados = new Set<number>();
+    for (const h of await prisma.historial_curso.findMany({
+      where: { id_estudiante: idEstudiante },
+      select: { id_curso: true, id_slot_malla: true },
+    })) {
+      idsCursosUsados.add(h.id_curso);
+      if (h.id_slot_malla !== null) idsCursosUsados.add(h.id_slot_malla);
+    }
 
     const slots = (
       await prisma.curso_carrera.findMany({

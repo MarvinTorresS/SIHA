@@ -3,6 +3,7 @@ import request from "supertest";
 import jwt from "jsonwebtoken";
 import { createApp } from "../src/app";
 import { prisma } from "../src/db";
+import { resolvePeriod } from "../src/services/periodo.service";
 
 /**
  * Tests de integracion contra la base de datos real (horarios-db en
@@ -15,6 +16,10 @@ import { prisma } from "../src/db";
  * El curso/carrera que usa SÍ son datos reales ya sembrados, no fixtures.
  */
 
+// Período de los fixtures: SIEMPRE el mismo predeterminado que usa la API
+// (resolvePeriod sin código = activo de código más bajo). Con varios
+// períodos activos, findFirst({ activo: true }) sin orderBy devolvía uno
+// arbitrario: el fixture quedaba en un ciclo y la API consultaba otro.
 const app = createApp();
 const CARNET_TEST = "TEST-DESM-999"; // <= VARCHAR(20); "-MAT" suffix used below stays under el límite
 
@@ -123,9 +128,7 @@ describe("POST /api/estudiantes/:carnet/matricula", () => {
       where: { sigla: "isi" },
     });
 
-    const periodoActivo = await prisma.periodo.findFirstOrThrow({
-      where: { activo: true },
-    });
+    const periodoActivo = await resolvePeriod();
 
     // Un curso de isi que además tenga sección ofertada en el período
     // activo y NO tenga prerrequisitos -- el estudiante de prueba no tiene
@@ -162,7 +165,7 @@ describe("POST /api/estudiantes/:carnet/matricula", () => {
   });
 
   afterAll(async () => {
-    await prisma.estudiante.delete({ where: { carnet: `${CARNET_TEST}-MAT` } });
+    await prisma.estudiante.deleteMany({ where: { carnet: `${CARNET_TEST}-MAT` } });
   });
 
   it("confirma la matrícula: el curso queda 'cursando' con la sección real", async () => {
@@ -199,7 +202,7 @@ describe("POST /api/estudiantes/:carnet/matricula", () => {
   });
 
   it("responde 409 si el estudiante ya tiene 4 Estudios Generales y matricula un 5to", async () => {
-    const periodoActivo = await prisma.periodo.findFirstOrThrow({ where: { activo: true } });
+    const periodoActivo = await resolvePeriod();
 
     // Un general (es_general=true) con sección ofertada este período --
     // el 5to candidato que debe quedar bloqueado.
@@ -250,7 +253,7 @@ describe("POST /api/estudiantes/:carnet/matricula", () => {
   });
 
   it("matricular un Estudio General le asigna el primer espacio GEN libre (cursando, no aprobado)", async () => {
-    const periodoActivo = await prisma.periodo.findFirstOrThrow({ where: { activo: true } });
+    const periodoActivo = await resolvePeriod();
     const general = await prisma.curso.findFirstOrThrow({
       where: { es_general: true, seccion: { some: { id_periodo: periodoActivo.id_periodo } } },
       include: { seccion: { where: { id_periodo: periodoActivo.id_periodo } } },
@@ -340,9 +343,7 @@ describe("GET /api/estudiantes/:carnet/secciones-cursando", () => {
       where: { sigla: "isi" },
     });
 
-    const periodoActivo = await prisma.periodo.findFirstOrThrow({
-      where: { activo: true },
-    });
+    const periodoActivo = await resolvePeriod();
 
     // Mismo criterio que el describe de matrícula: un curso real de isi
     // con al menos una sección ofertada en el período activo.
@@ -398,8 +399,8 @@ describe("GET /api/estudiantes/:carnet/secciones-cursando", () => {
   });
 
   afterAll(async () => {
-    await prisma.estudiante.delete({ where: { carnet: CARNET_CON_SECCION } });
-    await prisma.estudiante.delete({ where: { carnet: CARNET_SIN_SECCIONES } });
+    await prisma.estudiante.deleteMany({ where: { carnet: CARNET_CON_SECCION } });
+    await prisma.estudiante.deleteMany({ where: { carnet: CARNET_SIN_SECCIONES } });
   });
 
   it("devuelve la sección real del curso 'cursando', con curso/profesor/horarios resueltos", async () => {

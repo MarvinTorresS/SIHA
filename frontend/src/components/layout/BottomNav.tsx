@@ -1,11 +1,12 @@
 import { NavLink } from "react-router-dom"
 import { cn } from "@/lib/utils"
 import { useHorarioStore } from "@/store/horarioStore"
-import { NAV_ITEMS, RUTA_BORRADOR } from "./navigation"
+import { useNavegacion } from "@/hooks/useNavegacion"
+import { RUTA_BORRADOR } from "./navigation"
 
 /**
  * Navegación inferior fija, solo celular. Mismos destinos, íconos y orden
- * que el sidebar (vienen de navigation.ts).
+ * que el sidebar (vienen de navigation.ts), filtrados por rol.
  *
  * El activo se marca con una "píldora" detrás del ícono además del color:
  * antes solo cambiaba el color del texto, poco visible con el pulgar
@@ -17,13 +18,14 @@ import { NAV_ITEMS, RUTA_BORRADOR } from "./navigation"
  */
 export function BottomNav() {
   const borrador = useHorarioStore((s) => s.seccionesManuales.length)
+  const items = useNavegacion()
 
   return (
     <nav
       className="fixed inset-x-0 bottom-0 z-40 flex border-t border-sidebar-border bg-sidebar/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
       aria-label="Navegación principal"
     >
-      {NAV_ITEMS.map((item) => {
+      {items.map((item) => {
         const conBorrador = item.to === RUTA_BORRADOR && borrador > 0
         return (
           <NavLink

@@ -1,6 +1,7 @@
 import { LogOut } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { formatearTitulo, iniciales } from "@/lib/texto"
+import { ROTULO_ROL } from "@/lib/permisos"
 import { useAuthStore } from "@/store/authStore"
 
 /**
@@ -8,16 +9,23 @@ import { useAuthStore } from "@/store/authStore"
  * sidebar (escritorio) y la fila bajo el header (celular): antes eran dos
  * copias del mismo JSX con el cálculo de iniciales repetido.
  *
- * Región común: avatar, nombre, carnet y la salida viven en un mismo
+ * Muestra a la PERSONA (usuario), no su perfil académico: una cuenta sin
+ * perfil de estudiante (profesor, SIHA-ADMIN) también inicia sesión.
+ * Debajo del nombre va la identificación y, si no es estudiante, su rol.
+ *
+ * Región común: avatar, nombre, identificación y la salida viven en un mismo
  * bloque con fondo propio, separado de la navegación — "Cerrar sesión"
  * no se confunde con un destino más.
  */
 export function UsuarioActual({ variant }: { variant: "sidebar" | "compact" }) {
-  const estudiante = useAuthStore((s) => s.estudiante)
+  const usuario = useAuthStore((s) => s.usuario)
   const logout = useAuthStore((s) => s.logout)
-  if (!estudiante) return null
+  if (!usuario) return null
 
-  const nombre = formatearTitulo(estudiante.nombre)
+  const nombre = formatearTitulo(usuario.nombre)
+  // El rol solo se nombra cuando no es el habitual: la gran mayoría son
+  // estudiantes y repetirlo en cada pantalla sería ruido.
+  const rol = usuario.rol === "estudiante" ? null : ROTULO_ROL[usuario.rol]
   const esSidebar = variant === "sidebar"
 
   return (
@@ -33,7 +41,12 @@ export function UsuarioActual({ variant }: { variant: "sidebar" | "compact" }) {
       </span>
       <div className={cn("min-w-0 flex-1", !esSidebar && "flex items-baseline gap-2")}>
         <p className="truncate text-sm font-medium leading-tight">{nombre}</p>
-        <p className="truncate font-mono text-xs text-muted-foreground">{estudiante.carnet}</p>
+        {/* Solo la identificación va en monoespaciada: el rol en la fuente
+            normal ocupa bastante menos y ya no se corta ("Prof…"). */}
+        <p className="truncate text-xs text-muted-foreground">
+          <span className="font-mono">{usuario.identificacion}</span>
+          {rol && <span> · {rol}</span>}
+        </p>
       </div>
       <button
         type="button"

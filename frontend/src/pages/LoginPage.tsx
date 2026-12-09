@@ -10,25 +10,26 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 
 export function LoginPage() {
-  const estudiante = useAuthStore((s) => s.estudiante)
+  const usuario = useAuthStore((s) => s.usuario)
   const login = useAuthStore((s) => s.login)
   const navigate = useNavigate()
 
-  const [carnet, setCarnet] = useState("")
+  const [identificacion, setIdentificacion] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [enviando, setEnviando] = useState(false)
 
   // Ya hay sesión (ej. llegó acá con el token todavía válido) -- no tiene
   // sentido mostrarle el formulario de nuevo.
-  if (estudiante) return <Navigate to="/" replace />
+  // "/" redirige a la primera pantalla que corresponda al rol (App.tsx).
+  if (usuario) return <Navigate to="/" replace />
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
     setEnviando(true)
     try {
-      await login({ carnet, password })
+      await login({ identificacion, password })
       navigate("/", { replace: true })
     } catch (err) {
       setError(
@@ -57,11 +58,11 @@ export function LoginPage() {
             )}
 
             <div className="space-y-1.5">
-              <Label htmlFor="carnet">Identificación</Label>
+              <Label htmlFor="identificacion">Identificación</Label>
               <Input
-                id="carnet"
-                value={carnet}
-                onChange={(e) => setCarnet(e.target.value)}
+                id="identificacion"
+                value={identificacion}
+                onChange={(e) => setIdentificacion(e.target.value)}
                 autoComplete="username"
                 required
               />

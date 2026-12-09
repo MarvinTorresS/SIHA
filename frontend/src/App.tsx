@@ -8,6 +8,10 @@ import { MallaPage } from "@/pages/MallaPage"
 import { MisCursosPage } from "@/pages/MisCursosPage"
 import { LoginPage } from "@/pages/LoginPage"
 import { RegistroPage } from "@/pages/RegistroPage"
+import { UsuariosPage } from "@/pages/admin/UsuariosPage"
+import { DocenciaPage } from "@/pages/DocenciaPage"
+import { ACCESO, rutaInicial } from "@/components/layout/navigation"
+import { puedeAcceder, type Acceso } from "@/lib/permisos"
 import { useAuthStore } from "@/store/authStore"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -16,10 +20,11 @@ import { Toaster } from "@/components/ui/sonner"
 /**
  * Envuelve las rutas autenticadas: intenta hidratar la sesión desde el
  * token guardado (una sola vez, al montar) y redirige a /login si no
- * hay estudiante después de intentarlo.
+ * hay sesión después de intentarlo. Solo pregunta "¿quién sos?"; "¿podés
+ * ver esto?" lo responde RequireAcceso, ruta por ruta.
  */
 function RequireAuth() {
-  const estudiante = useAuthStore((s) => s.estudiante)
+  const usuario = useAuthStore((s) => s.usuario)
   const isHydrating = useAuthStore((s) => s.isHydrating)
   const hidratar = useAuthStore((s) => s.hidratar)
 
@@ -37,8 +42,27 @@ function RequireAuth() {
     )
   }
 
-  if (!estudiante) return <Navigate to="/login" replace />
+  if (!usuario) return <Navigate to="/login" replace />
 
+  return <Outlet />
+}
+
+/**
+ * Guarda por permiso. Quien pide una pantalla que no le corresponde va a
+ * SU primera pantalla (rutaInicial), no a un error: un profesor que abre
+ * "/" cae en sus secciones y la cuenta SIHA-ADMIN, en Usuarios.
+ *
+ * Es comodidad, no seguridad: la API vuelve a revisar el permiso en cada
+ * request (requirePermission). Sin esta guarda, la pantalla solo
+ * mostraría errores 403.
+ */
+function RequireAcceso({ acceso }: { acceso: Acceso }) {
+  const rol = useAuthStore((s) => s.usuario?.rol)
+  const tieneEstudiante = useAuthStore((s) => s.estudiante !== null)
+
+  if (!puedeAcceder(acceso, rol, tieneEstudiante)) {
+    return <Navigate to={rutaInicial(rol, tieneEstudiante)} replace />
+  }
   return <Outlet />
 }
 
@@ -53,10 +77,18 @@ function App() {
 
           <Route element={<RequireAuth />}>
             <Route element={<AppShell />}>
-              <Route path="/" element={<DashboardPage />} />
-              <Route path="/horario" element={<HorarioPage />} />
-              <Route path="/malla" element={<MallaPage />} />
-              <Route path="/mis-cursos" element={<MisCursosPage />} />
+              <Route element={<RequireAcceso acceso={ACCESO.planificar} />}>
+                <Route path="/" element={<DashboardPage />} />
+                <Route path="/horario" element={<HorarioPage />} />
+                <Route path="/malla" element={<MallaPage />} />
+                <Route path="/mis-cursos" element={<MisCursosPage />} />
+              </Route>
+              <Route element={<RequireAcceso acceso={ACCESO.docencia} />}>
+                <Route path="/docencia" element={<DocenciaPage />} />
+              </Route>
+              <Route element={<RequireAcceso acceso={ACCESO.administrar} />}>
+                <Route path="/admin/usuarios" element={<UsuariosPage />} />
+              </Route>
             </Route>
           </Route>
         </Routes>

@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query"
 import { periodosService } from "@/services/periodos.service"
 import { miHorarioService } from "@/services/mi-horario.service"
+import { docenciaService } from "@/services/docencia.service"
+import { useAuthStore } from "@/store/authStore"
 import { usePeriodoStore } from "@/store/periodoStore"
 import type { Periodo, PeriodoHorario } from "@/types/periodo"
 
@@ -50,6 +52,31 @@ export function usePeriodoHorario(carnet: string | undefined) {
     queryKey: ["periodos-horario", carnet],
     queryFn: () => miHorarioService.obtenerPeriodos(carnet!),
     enabled: !!carnet,
+  })
+
+  return {
+    periodos: periodos ?? ([] as PeriodoHorario[]),
+    periodo: resolverPeriodo(periodos, codigoElegido),
+    setPeriodo: setCodigoElegido,
+    isLoading,
+    error,
+  }
+}
+
+/**
+ * Período efectivo de Mis secciones (profesor): activos más los
+ * finalizados donde impartió. Comparte la selección recordada.
+ */
+export function usePeriodoDocencia() {
+  // En la clave: si en la misma pestaña entra otra cuenta, no hereda la
+  // lista en caché de la anterior.
+  const idUsuario = useAuthStore((s) => s.usuario?.idUsuario)
+  const codigoElegido = usePeriodoStore((s) => s.codigoElegido)
+  const setCodigoElegido = usePeriodoStore((s) => s.setCodigoElegido)
+
+  const { data: periodos, isLoading, error } = useQuery({
+    queryKey: ["docencia", idUsuario, "periodos"],
+    queryFn: docenciaService.obtenerPeriodos,
   })
 
   return {

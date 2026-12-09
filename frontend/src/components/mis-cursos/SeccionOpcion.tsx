@@ -58,14 +58,21 @@ export function SeccionInfo({
   profesor,
   horarios,
   aside,
-}: Pick<SeccionOferta, "profesor" | "horarios"> & { aside?: React.ReactNode }) {
+  mostrarProfesor = true,
+}: Pick<SeccionOferta, "profesor" | "horarios"> & {
+  aside?: React.ReactNode
+  /** false en la vista del profesor: ahí el profesor es quien mira. */
+  mostrarProfesor?: boolean
+}) {
   return (
     <div className="min-w-0 space-y-1">
       <CuandoLinea horarios={horarios} aside={aside} />
-      <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-        <GraduationCap className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="truncate">{formatearProfesor(profesor)}</span>
-      </p>
+      {mostrarProfesor && (
+        <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+          <GraduationCap className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate">{formatearProfesor(profesor)}</span>
+        </p>
+      )}
     </div>
   )
 }

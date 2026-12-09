@@ -20,12 +20,29 @@ import type { CursoMatriculadoItem } from "@/types/seccion"
  *
  * Conexión uniforme: pasar el mouse por una tarjeta resalta sus bloques
  * en la semana (el mismo patrón que Mis Cursos).
+ *
+ * También la usa "Mis secciones" (profesor), sin la línea del profesor y
+ * con grupo e inscritos en `nota`: abierta a ese uso sin copiarla.
+ *
+ * `renderExtra` agrega contenido al pie de cada tarjeta sin que la
+ * tarjeta sepa qué es (principio abierto/cerrado): Mi Horario lo usa para
+ * la próxima evaluación y la consulta del profesor.
  */
-export function CursosMatriculadosGrid({ cursos }: { cursos: CursoMatriculadoItem[] }) {
+export function CursosMatriculadosGrid({
+  cursos,
+  mostrarProfesor = true,
+  etiqueta = "Tus cursos",
+  renderExtra,
+}: {
+  cursos: CursoMatriculadoItem[]
+  mostrarProfesor?: boolean
+  etiqueta?: string
+  renderExtra?: (curso: CursoMatriculadoItem) => React.ReactNode
+}) {
   const resaltar = useResaltadoStore((s) => s.resaltar)
 
   return (
-    <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Tus cursos">
+    <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label={etiqueta}>
       {cursos.map((s) => {
         const area = resolverArea(s.codigoCurso)
         const aulas = [...new Set(s.horarios.map((h) => h.aula).filter(Boolean))].join(", ")
@@ -56,7 +73,7 @@ export function CursosMatriculadosGrid({ cursos }: { cursos: CursoMatriculadoIte
                   </p>
                 ) : (
                   <div className="rounded-lg bg-muted/50 p-2.5">
-                    <SeccionInfo profesor={s.profesor} horarios={s.horarios} />
+                    <SeccionInfo profesor={s.profesor} horarios={s.horarios} mostrarProfesor={mostrarProfesor} />
                     <p className="mt-1.5 flex items-center gap-x-3 text-[11px] text-muted-foreground">
                       {aulas && (
                         <span className="flex items-center gap-1">
@@ -72,6 +89,7 @@ export function CursosMatriculadosGrid({ cursos }: { cursos: CursoMatriculadoIte
                     </p>
                   </div>
                 )}
+                {renderExtra?.(s)}
               </CardContent>
             </Card>
           </li>

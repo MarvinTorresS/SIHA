@@ -33,7 +33,8 @@ export function MetricasHorario({ resumen, size = "lg" }: { resumen: ResumenSema
   )
 }
 
-function Metrica({
+/** Una métrica "valor + etiqueta". Exportada para otros resúmenes (ej. el del profesor). */
+export function Metrica({
   valor,
   etiqueta,
   etiquetaLarga,
@@ -42,7 +43,8 @@ function Metrica({
   pad,
   icono,
 }: {
-  valor: number
+  /** Número o texto ya formateado (ej. "7,5"). */
+  valor: number | string
   etiqueta: string
   etiquetaLarga?: string
   size?: "sm" | "lg"

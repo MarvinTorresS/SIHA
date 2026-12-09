@@ -18,6 +18,7 @@ const PREFIJO_PROFESOR = "TEST PROFESOR AGENDA";
 const CODIGO_CURSO = "TSTAG1";
 const NRC_SUYA = "T9971";
 const NRC_AJENA = "T9972";
+const NRC_OTRO_GRUPO = "T9973";
 
 const hora = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00Z`);
 const fecha = (s: string) => new Date(`${s}T00:00:00Z`);
@@ -25,7 +26,7 @@ const fecha = (s: string) => new Date(`${s}T00:00:00Z`);
 async function limpiar() {
   await borrarCuentaDePrueba(CARNET);
   await borrarCuentaDePrueba(OTRO_CARNET);
-  await prisma.seccion.deleteMany({ where: { nrc: { in: [NRC_SUYA, NRC_AJENA] } } });
+  await prisma.seccion.deleteMany({ where: { nrc: { in: [NRC_SUYA, NRC_AJENA, NRC_OTRO_GRUPO] } } });
   await prisma.curso.deleteMany({ where: { codigo: CODIGO_CURSO } });
   await prisma.profesor.deleteMany({ where: { nombre: { startsWith: PREFIJO_PROFESOR } } });
 }
@@ -63,6 +64,10 @@ describe("agenda del estudiante (/api/estudiantes/:carnet/agenda)", () => {
     const ajena = await prisma.seccion.create({
       data: { ...base, nrc: NRC_AJENA, numero_seccion: "02", id_profesor: otroProfe.id_profesor, id_curso: curso.id_curso },
     });
+    // Otro grupo del MISMO profesor, en el que el estudiante no está.
+    const otroGrupo = await prisma.seccion.create({
+      data: { ...base, nrc: NRC_OTRO_GRUPO, numero_seccion: "03", id_profesor: profe.id_profesor, id_curso: curso.id_curso },
+    });
 
     await prisma.historial_curso.create({
       data: { id_estudiante: idEstudiante!, id_curso: curso.id_curso, estado: "cursando", id_seccion: suya.id_seccion, id_periodo: periodo.id_periodo },
@@ -79,6 +84,8 @@ describe("agenda del estudiante (/api/estudiantes/:carnet/agenda)", () => {
     await prisma.bloque_personal.createMany({
       data: [
         { ...bloque, id_profesor: profe.id_profesor, lugar: "Oficina 21" },
+        { ...bloque, id_profesor: profe.id_profesor, id_seccion: suya.id_seccion, dia: "Jueves", lugar: "Oficina 21" },
+        { ...bloque, id_profesor: profe.id_profesor, id_seccion: otroGrupo.id_seccion, dia: "Viernes", lugar: "Lab 9" },
         { ...bloque, id_profesor: profe.id_profesor, tipo: "reunion", visible: false },
         { ...bloque, id_profesor: otroProfe.id_profesor, lugar: "Oficina 99" },
       ],
@@ -87,14 +94,19 @@ describe("agenda del estudiante (/api/estudiantes/:carnet/agenda)", () => {
 
   afterAll(limpiar);
 
-  it("devuelve solo lo visible de sus secciones y de su profesor", async () => {
+  it("devuelve solo lo visible de sus secciones y de su profesor (su grupo + 'todos los grupos')", async () => {
     const res = await request(app).get(`/api/estudiantes/${CARNET}/agenda`).set("Authorization", `Bearer ${token}`);
     expect(res.status).toBe(200);
     expect(res.body.calendario).toEqual({ inicio: "2027-01-11", semanas: 16 });
     expect(res.body.evaluaciones).toEqual([
       { id: expect.any(Number), nrc: NRC_SUYA, codigoCurso: CODIGO_CURSO, tipo: "quiz", semana: 4, dia: "Lunes", titulo: "Quiz visible" },
     ]);
-    expect(res.body.bloquesProfesores).toHaveLength(1);
+    // Miércoles = para todos sus grupos (nrc null); jueves = de SU grupo.
+    // El del viernes es de otro grupo del mismo profesor: no le llega.
+    expect(res.body.bloquesProfesores.map((b: { dia: string; nrc: string | null }) => [b.dia, b.nrc])).toEqual([
+      ["Miércoles", null],
+      ["Jueves", NRC_SUYA],
+    ]);
     expect(res.body.bloquesProfesores[0]).toMatchObject({ profesor: `${PREFIJO_PROFESOR} UNO`, tipo: "consulta", lugar: "Oficina 21" });
     // El DTO del estudiante no expone la columna visible.
     expect(res.body.evaluaciones[0]).not.toHaveProperty("visible");

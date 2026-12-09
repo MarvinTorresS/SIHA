@@ -29,6 +29,8 @@ const HORA_MAXIMA = 22 * 60;
 export class ValidacionError extends Error {}
 
 export interface BloqueInput {
+  /** NRC del grupo al que pertenece; null = todos los grupos del profesor (V15). */
+  nrc: string | null;
   tipo: TipoBloque;
   dia: DiaSemana;
   horaInicio: string;
@@ -127,7 +129,11 @@ export function validarBloque(body: unknown): BloqueInput {
   const lugar = texto(b.lugar, "lugar", 120);
   const enlace = enlaceSeguro(texto(b.enlace, "enlace", 500));
 
+  // Ausente, null o vacío = "todos mis grupos" (así se comportaba V14).
+  const nrc = texto(b.nrc, "nrc", 10);
+
   return {
+    nrc: nrc === "" ? null : nrc,
     tipo: unoDe(b.tipo, TIPOS_BLOQUE, "tipo"),
     dia: unoDe(b.dia, DIAS_SEMANA, "dia"),
     horaInicio,

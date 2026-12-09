@@ -13,12 +13,19 @@ describe("validarBloque", () => {
   it("completa los valores por defecto (presencial y visible)", () => {
     expect(validarBloque(BLOQUE)).toEqual({
       ...BLOQUE,
+      nrc: null,
       modalidad: "presencial",
       lugar: "",
       enlace: "",
       nota: "",
       visible: true,
     });
+  });
+
+  it("sin grupo (ausente o vacío) es null = todos los grupos; con grupo, el NRC limpio", () => {
+    expect(validarBloque({ ...BLOQUE, nrc: "" }).nrc).toBeNull();
+    expect(validarBloque({ ...BLOQUE, nrc: null }).nrc).toBeNull();
+    expect(validarBloque({ ...BLOQUE, nrc: " 40123 " }).nrc).toBe("40123");
   });
 
   it("rechaza fin antes o igual al inicio", () => {

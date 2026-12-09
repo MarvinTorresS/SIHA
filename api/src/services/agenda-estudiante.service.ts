@@ -29,6 +29,8 @@ export interface EvaluacionPublicaDTO {
 
 export interface BloqueProfesorDTO {
   id: number;
+  /** Grupo del bloque; null = todos los grupos de ese profesor. */
+  nrc: string | null;
   /** Mismo texto que SeccionDTO.profesor: así el frontend los une a su curso. */
   profesor: string;
   tipo: string;
@@ -79,9 +81,17 @@ export async function obtenerAgendaEstudiante(carnet: string, codigoPeriodo?: st
       where: { id_seccion: { in: idsSeccion }, visible: true },
       include: { seccion: { select: { nrc: true, codigo_curso_banner: true } } },
     }),
+    // Los de SU grupo, más los que el profesor marcó para todos sus grupos.
     prisma.bloque_personal.findMany({
-      where: { id_profesor: { in: idsProfesor }, id_periodo: periodo.id_periodo, visible: true },
-      include: { profesor: { select: { nombre: true } } },
+      where: {
+        id_periodo: periodo.id_periodo,
+        visible: true,
+        OR: [
+          { id_seccion: { in: idsSeccion } },
+          { id_seccion: null, id_profesor: { in: idsProfesor } },
+        ],
+      },
+      include: { profesor: { select: { nombre: true } }, seccion: { select: { nrc: true } } },
     }),
   ]);
 
@@ -101,6 +111,7 @@ export async function obtenerAgendaEstudiante(carnet: string, codigoPeriodo?: st
     bloquesProfesores: bloques
       .map((b) => ({
         id: b.id_bloque,
+        nrc: b.seccion?.nrc ?? null,
         profesor: b.profesor.nombre,
         tipo: b.tipo,
         dia: b.dia,

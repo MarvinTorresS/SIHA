@@ -28,6 +28,7 @@ import {
   dondeBloque,
   etiquetaBloque,
   evaluacionNueva,
+  grupoDeBloque,
   evaluacionesPorSemana,
   fechaCorta,
   fechasDeSemana,
@@ -116,7 +117,11 @@ export function DocenciaPage() {
   const desdeDia = esSemanaDeHoy && DIAS.includes(hoyDia) ? hoyDia : null
   // "Agregar" propone hoy a las 10:00; si no aplica, el lunes.
   const diaPorDefecto: DiaSemana = desdeDia ?? "Lunes"
-  const nuevoBloque = () => setEdicion({ kind: "bloque", id: null, datos: bloqueNuevo(diaPorDefecto) })
+  // Grupo por defecto de una consulta nueva: el primero en el orden de la
+  // semana (o el único, que es el caso común).
+  const grupoPorDefecto = ordenarPorPrimerBloque(secciones)[0]?.nrc ?? null
+  const nuevoBloque = () =>
+    setEdicion({ kind: "bloque", id: null, datos: bloqueNuevo(diaPorDefecto, "10:00", grupoPorDefecto) })
   const nuevaEvaluacion = (dia?: DiaSemana) =>
     setEdicion({ kind: "evaluacion", id: null, datos: evaluacionNueva(secciones, semana, dia, desdeDia) })
 
@@ -159,9 +164,10 @@ export function DocenciaPage() {
     dia: b.dia,
     horaInicio: b.horaInicio,
     horaFin: b.horaFin,
-    titulo: etiquetaBloque(b.tipo),
+    // "Consulta · Programación II": con varios grupos, de cuál es se ve en la grilla.
+    titulo: b.nrc ? `${etiquetaBloque(b.tipo)} · ${cursoDe(b.nrc)}` : etiquetaBloque(b.tipo),
     tone: b.visible ? "visible" : "privado",
-    ariaLabel: `${etiquetaBloque(b.tipo)}, ${b.dia} de ${b.horaInicio} a ${b.horaFin}, ${dondeBloque(b)}${
+    ariaLabel: `${etiquetaBloque(b.tipo)}, ${grupoDeBloque(b.nrc, secciones)}, ${b.dia} de ${b.horaInicio} a ${b.horaFin}, ${dondeBloque(b)}${
       b.visible ? ", visible para estudiantes" : ", privado"
     }${soloLectura ? "" : ". Tocá para editar"}`,
     onSelect: soloLectura ? undefined : () => editarBloque(b),
@@ -275,7 +281,7 @@ export function DocenciaPage() {
                   extraBlocks={extraBlocks}
                   dayDates={dayDates}
                   dayExtras={dayExtras}
-                  onSlotClick={soloLectura ? undefined : (dia, hora) => setEdicion({ kind: "bloque", id: null, datos: bloqueNuevo(dia as DiaSemana, hora) })}
+                  onSlotClick={soloLectura ? undefined : (dia, hora) => setEdicion({ kind: "bloque", id: null, datos: bloqueNuevo(dia as DiaSemana, hora, grupoPorDefecto) })}
                   // Ciclo con oferta preliminar: las secciones existen pero
                   // Banner aún no publica días ni horas. Se dice en la
                   // grilla misma, donde se nota el vacío.
@@ -337,6 +343,7 @@ export function DocenciaPage() {
               <TabsContent value="propio">
                 <ListaBloques
                   bloques={bloques}
+                  secciones={secciones}
                   cicloAnterior={agenda?.cicloAnterior ?? null}
                   soloLectura={soloLectura}
                   copiando={copiando}

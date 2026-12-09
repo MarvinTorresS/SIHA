@@ -6,7 +6,7 @@ import { FormBloque } from "@/components/docencia/FormBloque"
 import { FormEvaluacion } from "@/components/docencia/FormEvaluacion"
 import { DESKTOP_QUERY, useMediaQuery } from "@/hooks/useMediaQuery"
 import type { Guardado } from "@/hooks/useAgendaDocencia"
-import { bloqueNuevo, choquesDeBloque, evaluacionNueva } from "@/lib/docencia"
+import { bloqueNuevo, choquesDeBloque, evaluacionNueva, normalizarBloque } from "@/lib/docencia"
 import { toMinutes } from "@/lib/schedule/conflicts"
 import type { BloquePersonal, CalendarioCiclo, DiaSemana } from "@/types/docencia"
 import type { Seccion } from "@/types/seccion"
@@ -71,7 +71,7 @@ export function EditorPlanificacion({
     if (edicion?.kind === kind) return setBorrador(edicion)
     setBorrador(
       kind === "bloque"
-        ? { kind, id: null, datos: bloqueNuevo(desdeDia ?? "Lunes") }
+        ? { kind, id: null, datos: bloqueNuevo(desdeDia ?? "Lunes", "10:00", secciones[0]?.nrc ?? null) }
         : { kind, id: null, datos: evaluacionNueva(secciones, semana, undefined, desdeDia) }
     )
   }
@@ -83,7 +83,8 @@ export function EditorPlanificacion({
 
   async function guardar() {
     if (!borrador || invalido) return
-    if (await onGuardar(borrador)) onClose()
+    const aGuardar = borrador.kind === "bloque" ? { ...borrador, datos: normalizarBloque(borrador.datos) } : borrador
+    if (await onGuardar(aGuardar)) onClose()
   }
 
   async function eliminar() {
@@ -136,6 +137,7 @@ export function EditorPlanificacion({
               value={borrador.datos}
               onChange={(datos) => setBorrador({ ...borrador, datos })}
               choques={choquesDeBloque({ ...borrador.datos, id: borrador.id ?? undefined }, secciones, bloques)}
+              secciones={secciones}
             />
           )}
           {borrador?.kind === "evaluacion" && (

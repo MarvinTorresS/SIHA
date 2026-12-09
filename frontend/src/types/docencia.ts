@@ -25,6 +25,8 @@ export type Modalidad = "presencial" | "virtual"
 /** Bloque semanal propio: se repite todas las semanas del ciclo. */
 export interface BloquePersonal {
   id: number
+  /** Grupo (NRC) al que pertenece; null = todos los grupos del profesor. */
+  nrc: string | null
   tipo: TipoBloque
   dia: DiaSemana
   horaInicio: string

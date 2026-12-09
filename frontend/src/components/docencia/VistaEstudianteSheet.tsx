@@ -35,7 +35,8 @@ export function VistaEstudianteSheet({
   profesor: string
 }) {
   const isDesktop = useMediaQuery(DESKTOP_QUERY)
-  const visibles = bloques.filter((b) => b.visible)
+  // Cada grupo ve sus consultas y las que son para todos los grupos.
+  const visiblesPara = (nrc: string) => bloques.filter((b) => b.visible && (b.nrc === nrc || b.nrc === null))
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -53,6 +54,7 @@ export function VistaEstudianteSheet({
         <ul className="space-y-3 p-4">
           {secciones.map((s) => {
             const area = resolverArea(s.codigoCurso)
+            const visibles = visiblesPara(s.nrc)
             const evals = evaluaciones
               .filter((e) => e.nrc === s.nrc && e.visible && e.semana >= semanaDesde)
               .sort(ordenarEvaluaciones)

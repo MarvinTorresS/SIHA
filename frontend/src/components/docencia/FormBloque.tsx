@@ -6,13 +6,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ChipGroup, VisibleSwitch } from "@/components/docencia/controles"
 import { DIAS, DIA_CORTO, HORAS_SELECT, TIPOS_BLOQUE } from "@/lib/docencia"
 import { toMinutes } from "@/lib/schedule/conflicts"
+import { formatearTitulo } from "@/lib/texto"
 import type { BloqueInput, DiaSemana, Modalidad, TipoBloque } from "@/types/docencia"
+import type { Seccion } from "@/types/seccion"
 
 interface FormBloqueProps {
   value: BloqueInput
   onChange: (v: BloqueInput) => void
   /** Con qué choca (clases u otros bloques): se avisa, no se bloquea. */
   choques: string[]
+  /** Sus secciones del ciclo: para elegir de qué grupo es el bloque. */
+  secciones: Seccion[]
 }
 
 /**
@@ -26,7 +30,7 @@ interface FormBloqueProps {
  * - Ley de Tesler: "se repite todas las semanas" lo resuelve SIHA; el
  *   profesor no elige fechas ni repeticiones.
  */
-export function FormBloque({ value, onChange, choques }: FormBloqueProps) {
+export function FormBloque({ value, onChange, choques, secciones }: FormBloqueProps) {
   const set = (cambios: Partial<BloqueInput>) => onChange({ ...value, ...cambios })
   const [verNota, setVerNota] = useState(value.nota !== "")
   const idLugar = useId()
@@ -126,11 +130,44 @@ export function FormBloque({ value, onChange, choques }: FormBloqueProps) {
 
       <VisibleSwitch
         checked={value.visible}
-        onChange={(visible) => set({ visible })}
+        onChange={(visible) =>
+          // Al volverlo visible sin grupo, se propone el primero (la consulta es de un grupo).
+          set({ visible, nrc: visible && value.nrc === null ? (secciones[0]?.nrc ?? null) : value.nrc })
+        }
         titulo="Visible para tus estudiantes"
-        ayudaSi="Lo ven en Mi Horario quienes llevan alguna de tus secciones."
+        ayudaSi="Lo ven en Mi Horario los estudiantes del grupo que elijas."
         ayudaNo="Solo vos lo ves."
       />
+
+      {/* Divulgación progresiva: el grupo solo importa si alguien más lo va a ver.
+          Mismo control que "Sección" en el formulario de evaluación (similitud). */}
+      {value.visible && secciones.length > 0 && (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">¿Para qué grupo?</legend>
+          <div className="space-y-1.5">
+            {[
+              ...secciones.map((s) => ({ nrc: s.nrc as string | null, titulo: formatearTitulo(s.titulo), detalle: `Grupo ${s.seccion}` })),
+              { nrc: null, titulo: "Todos mis grupos", detalle: `${secciones.length} ${secciones.length === 1 ? "grupo" : "grupos"}` },
+            ].map((g) => {
+              const activo = g.nrc === value.nrc
+              return (
+                <button
+                  key={g.nrc ?? "todos"}
+                  type="button"
+                  aria-pressed={activo}
+                  onClick={() => set({ nrc: g.nrc })}
+                  className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+                    activo ? "border-foreground bg-foreground text-background" : "border-border hover:bg-muted"
+                  }`}
+                >
+                  <span className="min-w-0 truncate font-medium">{g.titulo}</span>
+                  <span className={`shrink-0 text-xs ${activo ? "text-background/80" : "text-muted-foreground"}`}>{g.detalle}</span>
+                </button>
+              )
+            })}
+          </div>
+        </fieldset>
+      )}
 
       {verNota ? (
         <div className="space-y-2">

@@ -6,6 +6,7 @@ import {
   dondeBloque,
   etiquetaBloque,
   etiquetaEvaluacion,
+  grupoDeBloque,
   type MomentoCiclo,
   separarEvaluaciones,
 } from "@/lib/docencia"
@@ -173,6 +174,7 @@ export function ListaEvaluaciones({
 
 export function ListaBloques({
   bloques,
+  secciones,
   cicloAnterior,
   soloLectura,
   copiando,
@@ -181,6 +183,7 @@ export function ListaBloques({
   onCopiar,
 }: {
   bloques: BloquePersonal[]
+  secciones: Seccion[]
   cicloAnterior: AgendaDocencia["cicloAnterior"]
   soloLectura: boolean
   copiando: boolean
@@ -229,14 +232,12 @@ export function ListaBloques({
           chip={etiquetaBloque(b.tipo)}
           titulo={dondeBloque(b)}
           detalle={
-            b.modalidad === "virtual" ? (
-              <span className="inline-flex items-center gap-1">
-                <Video className="size-3" />
-                {b.enlace || "Enlace sin definir"}
-              </span>
-            ) : (
-              b.nota || "Todas las semanas"
-            )
+            // Para quién es: el dato que distingue dos consultas iguales de grupos distintos.
+            <span className="inline-flex items-center gap-1">
+              {b.modalidad === "virtual" && <Video className="size-3" />}
+              {b.visible ? grupoDeBloque(b.nrc, secciones) : "Solo vos"}
+              {b.nota && ` · ${b.nota}`}
+            </span>
           }
           privado={!b.visible}
         />

@@ -18,6 +18,7 @@ const OTRO_PROFE = "TEST-PLAN-PROF2";
 const PREFIJO_PROFESOR = "TEST PROFESOR PLANIFICACION";
 const NRC_PROPIA = "T9981";
 const NRC_AJENA = "T9982";
+const NRC_ANTERIOR = "T9983";
 // Códigos de 1900: quedan "antes" de cualquier período real (comparación de texto).
 const PERIODO_ANTERIOR = "190010";
 const PERIODO_FINALIZADO = "190020";
@@ -26,7 +27,7 @@ const hora = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00Z`);
 const fecha = (s: string) => new Date(`${s}T00:00:00Z`);
 
 async function limpiar() {
-  await prisma.seccion.deleteMany({ where: { nrc: { in: [NRC_PROPIA, NRC_AJENA] } } });
+  await prisma.seccion.deleteMany({ where: { nrc: { in: [NRC_PROPIA, NRC_AJENA, NRC_ANTERIOR] } } });
   await prisma.profesor.deleteMany({ where: { nombre: { startsWith: PREFIJO_PROFESOR } } });
   await prisma.periodo.deleteMany({ where: { codigo: { in: [PERIODO_ANTERIOR, PERIODO_FINALIZADO] } } });
   await borrarCuentaDePrueba(PROFE);
@@ -90,6 +91,22 @@ describe("planificación docente (/api/docencia)", () => {
         lugar: "Oficina 21",
       },
     });
+    // Consulta del grupo 01 de TST998 en el ciclo anterior (otro NRC): al
+    // copiarla debe caer en el grupo 01 de TST998 de este ciclo.
+    const seccionAnterior = await prisma.seccion.create({
+      data: { ...base, id_periodo: anterior.id_periodo, nrc: NRC_ANTERIOR, numero_seccion: "01", id_profesor: idProfesor },
+    });
+    await prisma.bloque_personal.create({
+      data: {
+        id_profesor: idProfesor,
+        id_periodo: anterior.id_periodo,
+        id_seccion: seccionAnterior.id_seccion,
+        tipo: "consulta",
+        dia: "Sábado",
+        hora_inicio: hora("09:00"),
+        hora_fin: hora("10:00"),
+      },
+    });
   });
 
   afterAll(limpiar);
@@ -104,7 +121,7 @@ describe("planificación docente (/api/docencia)", () => {
         calendario: { inicio: "2027-01-11", semanas: 17 },
         bloques: [],
         evaluaciones: [],
-        cicloAnterior: { codigo: PERIODO_ANTERIOR, bloques: 1 },
+        cicloAnterior: { codigo: PERIODO_ANTERIOR, bloques: 2 },
       });
     });
 
@@ -116,11 +133,25 @@ describe("planificación docente (/api/docencia)", () => {
   describe("bloques propios", () => {
     let idBloque: number;
 
-    it("crea un bloque y lo devuelve normalizado", async () => {
+    it("crea un bloque y lo devuelve normalizado (sin grupo = todos)", async () => {
       const res = await comoProfe(request(app).post(`/api/docencia/bloques?periodo=${codigoPeriodo}`).send(BLOQUE));
       expect(res.status).toBe(201);
-      expect(res.body).toMatchObject({ ...BLOQUE, modalidad: "presencial", visible: true });
+      expect(res.body).toMatchObject({ ...BLOQUE, nrc: null, modalidad: "presencial", visible: true });
       idBloque = res.body.id;
+    });
+
+    it("asocia la consulta a UN grupo propio, y 404 con un grupo ajeno", async () => {
+      const propio = await comoProfe(
+        request(app).post(`/api/docencia/bloques?periodo=${codigoPeriodo}`).send({ ...BLOQUE, dia: "Viernes", nrc: NRC_PROPIA })
+      );
+      expect(propio.status).toBe(201);
+      expect(propio.body.nrc).toBe(NRC_PROPIA);
+      await comoProfe(request(app).delete(`/api/docencia/bloques/${propio.body.id}`));
+
+      const ajeno = await comoProfe(
+        request(app).post(`/api/docencia/bloques?periodo=${codigoPeriodo}`).send({ ...BLOQUE, nrc: NRC_AJENA })
+      );
+      expect(ajeno.status).toBe(404);
     });
 
     it("400 con datos inválidos (fin antes del inicio)", async () => {
@@ -146,16 +177,21 @@ describe("planificación docente (/api/docencia)", () => {
       expect(del.status).toBe(404);
     });
 
-    it("copia del ciclo anterior sin duplicar si se toca dos veces", async () => {
+    it("copia del ciclo anterior sin duplicar y lleva cada consulta a su grupo de este ciclo", async () => {
       const uno = await comoProfe(request(app).post(`/api/docencia/bloques/copiar?periodo=${codigoPeriodo}`));
       expect(uno.status).toBe(200);
-      expect(uno.body).toMatchObject({ copiados: 1, desde: { codigo: PERIODO_ANTERIOR } });
+      expect(uno.body).toMatchObject({ copiados: 2, desde: { codigo: PERIODO_ANTERIOR } });
       const dos = await comoProfe(request(app).post(`/api/docencia/bloques/copiar?periodo=${codigoPeriodo}`));
       expect(dos.body.copiados).toBe(0);
 
       const agenda = await comoProfe(request(app).get(`/api/docencia/agenda?periodo=${codigoPeriodo}`));
-      // Ordenados por día: el lunes copiado antes que el martes creado.
-      expect(agenda.body.bloques.map((b: { dia: string }) => b.dia)).toEqual(["Lunes", "Martes"]);
+      // Ordenados por día. El del sábado era del grupo 01 (NRC viejo) y
+      // ahora es del grupo 01 de este ciclo (NRC nuevo).
+      expect(agenda.body.bloques.map((b: { dia: string; nrc: string | null }) => [b.dia, b.nrc])).toEqual([
+        ["Lunes", null],
+        ["Martes", null],
+        ["Sábado", NRC_PROPIA],
+      ]);
     });
 
     it("borra el bloque (204)", async () => {

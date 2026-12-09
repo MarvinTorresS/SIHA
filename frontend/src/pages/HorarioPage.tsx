@@ -141,7 +141,10 @@ export function HorarioPage() {
       evaluaciones={evaluaciones
         .filter((e) => e.nrc === curso.nrc && e.semana >= desdeSemana)
         .sort(ordenarEvaluaciones)}
-      bloques={(agenda?.bloquesProfesores ?? []).filter((b) => !!curso.profesor && b.profesor === curso.profesor)}
+      // Los de SU grupo, más los que su profesor publicó para todos sus grupos.
+      bloques={(agenda?.bloquesProfesores ?? []).filter(
+        (b) => b.nrc === curso.nrc || (b.nrc === null && !!curso.profesor && b.profesor === curso.profesor)
+      )}
     />
   )
 

@@ -43,6 +43,8 @@ export class CicloSoloLecturaError extends Error {
 
 export interface BloquePersonalDTO {
   id: number;
+  /** Grupo del bloque; null = todos los grupos del profesor. */
+  nrc: string | null;
   tipo: string;
   dia: string;
   horaInicio: string;
@@ -85,9 +87,12 @@ const aTime = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00Z`);
 
 const indiceDia = (dia: string) => (DIAS_SEMANA as readonly string[]).indexOf(dia);
 
-function aBloqueDTO(b: bloque_personal): BloquePersonalDTO {
+type BloqueConSeccion = bloque_personal & { seccion: { nrc: string } | null };
+
+function aBloqueDTO(b: BloqueConSeccion): BloquePersonalDTO {
   return {
     id: b.id_bloque,
+    nrc: b.seccion?.nrc ?? null,
     tipo: b.tipo,
     dia: b.dia,
     horaInicio: formatHora(b.hora_inicio),
@@ -113,8 +118,10 @@ function aEvaluacionDTO(e: evaluacion & { seccion: { nrc: string; codigo_curso_b
   };
 }
 
-function datosBloque(input: BloqueInput) {
+/** Campos de la tabla; id_seccion ya resuelto (el input trae el NRC). */
+function datosBloque(input: BloqueInput, idSeccion: number | null) {
   return {
+    id_seccion: idSeccion,
     tipo: input.tipo,
     dia: input.dia,
     hora_inicio: aTime(input.horaInicio),
@@ -168,6 +175,12 @@ const ordenarEvaluaciones = (a: EvaluacionDTO, b: EvaluacionDTO) =>
   a.semana - b.semana || indiceDia(a.dia) - indiceDia(b.dia);
 
 const INCLUDE_SECCION = { seccion: { select: { nrc: true, codigo_curso_banner: true } } } as const;
+const INCLUDE_NRC = { seccion: { select: { nrc: true } } } as const;
+
+/** NRC del bloque -> id_seccion propia de ese período (o null = todos los grupos). */
+async function grupoDelBloque(idProfesor: number, idPeriodo: number, nrc: string | null): Promise<number | null> {
+  return nrc === null ? null : seccionPropia(idProfesor, idPeriodo, nrc);
+}
 
 // ---------------------------------------------------------------------------
 // Lectura
@@ -184,7 +197,10 @@ export async function obtenerAgenda(idUsuario: number, codigoPeriodo?: string): 
   }
 
   const [bloques, evaluaciones, anterior] = await Promise.all([
-    prisma.bloque_personal.findMany({ where: { id_profesor: profesor.id, id_periodo: periodo.id_periodo } }),
+    prisma.bloque_personal.findMany({
+      where: { id_profesor: profesor.id, id_periodo: periodo.id_periodo },
+      include: INCLUDE_NRC,
+    }),
     prisma.evaluacion.findMany({
       where: { seccion: { id_profesor: profesor.id, id_periodo: periodo.id_periodo } },
       include: INCLUDE_SECCION,
@@ -223,8 +239,11 @@ export async function crearBloque(idUsuario: number, codigoPeriodo: string | und
   // resolvePeriod solo acepta períodos ACTIVOS: escribir en uno
   // finalizado responde 400 antes de tocar la BD.
   const periodo = await resolvePeriod(codigoPeriodo);
+  // Un grupo ajeno (o de otro ciclo) responde 404, igual que en evaluaciones.
+  const idSeccion = await grupoDelBloque(idProfesor, periodo.id_periodo, input.nrc);
   const creado = await prisma.bloque_personal.create({
-    data: { ...datosBloque(input), id_profesor: idProfesor, id_periodo: periodo.id_periodo },
+    data: { ...datosBloque(input, idSeccion), id_profesor: idProfesor, id_periodo: periodo.id_periodo },
+    include: INCLUDE_NRC,
   });
   return aBloqueDTO(creado);
 }
@@ -242,10 +261,13 @@ async function bloquePropio(idProfesor: number, idBloque: number) {
 export async function actualizarBloque(idUsuario: number, idBloque: number, body: unknown) {
   const input = validarBloque(body);
   const idProfesor = await profesorOError(idUsuario);
-  exigirActivo((await bloquePropio(idProfesor, idBloque)).periodo);
+  const actual = await bloquePropio(idProfesor, idBloque);
+  exigirActivo(actual.periodo);
+  const idSeccion = await grupoDelBloque(idProfesor, actual.id_periodo, input.nrc);
   const actualizado = await prisma.bloque_personal.update({
     where: { id_bloque: idBloque },
-    data: { ...datosBloque(input), actualizado_en: new Date() },
+    data: { ...datosBloque(input, idSeccion), actualizado_en: new Date() },
+    include: INCLUDE_NRC,
   });
   return aBloqueDTO(actualizado);
 }
@@ -277,28 +299,48 @@ export async function copiarBloquesCicloAnterior(idUsuario: number, codigoPeriod
     throw new NoEncontradoError("No hay bloques de un ciclo anterior para copiar");
   }
 
-  const [delOrigen, actuales] = await Promise.all([
-    prisma.bloque_personal.findMany({ where: { id_profesor: idProfesor, id_periodo: origen.id_periodo } }),
+  const [delOrigen, actuales, seccionesDestino] = await Promise.all([
+    prisma.bloque_personal.findMany({
+      where: { id_profesor: idProfesor, id_periodo: origen.id_periodo },
+      include: { seccion: { select: { codigo_curso_banner: true, numero_seccion: true } } },
+    }),
     prisma.bloque_personal.findMany({ where: { id_profesor: idProfesor, id_periodo: destino.id_periodo } }),
+    prisma.seccion.findMany({
+      where: { id_profesor: idProfesor, id_periodo: destino.id_periodo },
+      select: { id_seccion: true, codigo_curso_banner: true, numero_seccion: true },
+    }),
   ]);
   const clave = (b: bloque_personal) => `${b.dia}|${formatHora(b.hora_inicio)}|${formatHora(b.hora_fin)}`;
   const yaEstan = new Set(actuales.map(clave));
   const nuevos = delOrigen.filter((b) => !yaEstan.has(clave(b)));
 
+  // Los NRC cambian de un ciclo a otro: el grupo se busca por curso + número
+  // de grupo y, si no está, por curso. Si el curso ya no lo da, el bloque se
+  // copia PRIVADO y sin grupo: mejor que aparezca en el grupo equivocado.
+  const grupoEnDestino = (s: { codigo_curso_banner: string; numero_seccion: string }) =>
+    seccionesDestino.find((d) => d.codigo_curso_banner === s.codigo_curso_banner && d.numero_seccion === s.numero_seccion) ??
+    seccionesDestino.find((d) => d.codigo_curso_banner === s.codigo_curso_banner) ??
+    null;
+
   await prisma.bloque_personal.createMany({
-    data: nuevos.map((b) => ({
-      id_profesor: idProfesor,
-      id_periodo: destino.id_periodo,
-      tipo: b.tipo,
-      dia: b.dia,
-      hora_inicio: b.hora_inicio,
-      hora_fin: b.hora_fin,
-      modalidad: b.modalidad,
-      lugar: b.lugar,
-      enlace: b.enlace,
-      nota: b.nota,
-      visible: b.visible,
-    })),
+    data: nuevos.map((b) => {
+      const grupo = b.seccion ? grupoEnDestino(b.seccion) : null;
+      const perdioSuGrupo = b.seccion !== null && grupo === null;
+      return {
+        id_profesor: idProfesor,
+        id_periodo: destino.id_periodo,
+        id_seccion: grupo?.id_seccion ?? null,
+        tipo: b.tipo,
+        dia: b.dia,
+        hora_inicio: b.hora_inicio,
+        hora_fin: b.hora_fin,
+        modalidad: b.modalidad,
+        lugar: b.lugar,
+        enlace: b.enlace,
+        nota: b.nota,
+        visible: perdioSuGrupo ? false : b.visible,
+      };
+    }),
   });
   return { copiados: nuevos.length, desde: { codigo: origen.codigo, nombre: origen.nombre } };
 }

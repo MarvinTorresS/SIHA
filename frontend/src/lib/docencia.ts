@@ -265,10 +265,14 @@ export function choquesDeBloque(
 // profesor abre el formulario y ya está casi listo para guardar)
 // ---------------------------------------------------------------------------
 
-/** Bloque nuevo: consulta visible de 1 h, el día/hora tocados en la grilla. */
-export function bloqueNuevo(dia: DiaSemana = "Martes", horaInicio = "10:00"): BloqueInput {
+/**
+ * Bloque nuevo: consulta visible de 1 h, el día/hora tocados en la grilla,
+ * para el grupo indicado (la consulta es de UN grupo; ver V15).
+ */
+export function bloqueNuevo(dia: DiaSemana = "Martes", horaInicio = "10:00", nrc: string | null = null): BloqueInput {
   const fin = Math.min(toMinutes(horaInicio) + 60, 22 * 60)
   return {
+    nrc,
     tipo: "consulta",
     dia,
     horaInicio,
@@ -279,6 +283,20 @@ export function bloqueNuevo(dia: DiaSemana = "Martes", horaInicio = "10:00"): Bl
     nota: "",
     visible: true,
   }
+}
+
+/**
+ * Lo que se manda a la API: un bloque privado no es de ningún grupo (el
+ * selector de grupo ni se muestra). Si el profesor lo vuelve a hacer
+ * visible, elige el grupo otra vez.
+ */
+export const normalizarBloque = (b: BloqueInput): BloqueInput => (b.visible ? b : { ...b, nrc: null })
+
+/** "Programación II · Grupo 96", o "Todos tus grupos" si el bloque no tiene grupo. */
+export function grupoDeBloque(nrc: string | null, secciones: Seccion[]): string {
+  if (nrc === null) return "Todos tus grupos"
+  const s = secciones.find((x) => x.nrc === nrc)
+  return s ? `${formatearTitulo(s.titulo)} · Grupo ${s.seccion}` : `NRC ${nrc}`
 }
 
 /**

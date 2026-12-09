@@ -8,8 +8,20 @@ import periodoRoutes from "./routes/periodo.routes";
 import { notFoundHandler, globalErrorHandler } from "./middleware/errorHandler";
 import { estudianteRouter } from "./routes/estudiante.routes"; // ajusta la ruta real
 import { authRouter } from "./routes/auth.routes";
+import { createIdentidadRouter } from "./routes/identidad.routes";
+import { adminRouter } from "./routes/admin.routes";
+import { docenciaRouter } from "./routes/docencia.routes";
+import { createDefaultIdentityProvider, type IdentityProvider } from "./identity";
 
-export function createApp() {
+/**
+ * Dependencias externas que se pueden reemplazar (en las pruebas). Todo
+ * es opcional: sin argumentos, la app usa las de producción.
+ */
+export interface AppDeps {
+  identityProvider?: IdentityProvider;
+}
+
+export function createApp(deps: AppDeps = {}) {
   const app = express();
 
   const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? "http://localhost:5173")
@@ -30,6 +42,9 @@ export function createApp() {
   app.use("/api/periodos", periodoRoutes);
   app.use("/api", estudianteRouter);
   app.use("/api", authRouter);
+  app.use("/api", adminRouter);
+  app.use("/api", docenciaRouter);
+  app.use("/api", createIdentidadRouter(deps.identityProvider ?? createDefaultIdentityProvider()));
 
 
   // Igual que en index.ts: deben ir al final, después de todas las rutas.

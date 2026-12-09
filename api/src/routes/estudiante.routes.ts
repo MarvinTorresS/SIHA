@@ -25,9 +25,10 @@ import {
   CursoCursandoEnOtroPeriodoError,
   PrerrequisitosNoCumplidosError,
 } from "../services/estudiante.service";
-import { requireAuth, requireOwnCarnet } from "../middleware/requireAuth";
+import { requireAuth, requireOwnCarnet, requirePermission } from "../middleware/requireAuth";
 import { respondPeriodError } from "../middleware/periodErrors";
 import { readPeriodQuery } from "../services/periodo.service";
+import { obtenerAgendaEstudiante } from "../services/agenda-estudiante.service";
 
 export const estudianteRouter = Router();
 
@@ -46,6 +47,7 @@ estudianteRouter.get(
   "/estudiantes/:carnet/malla-progreso",
   requireAuth,
   requireOwnCarnet,
+  requirePermission("plan:own"),
   async (req: Request, res: Response) => {
     const carnet = req.params.carnet as string;
 
@@ -83,6 +85,7 @@ estudianteRouter.get(
   "/estudiantes/:carnet/oferta",
   requireAuth,
   requireOwnCarnet,
+  requirePermission("plan:own"),
   async (req: Request, res: Response) => {
     const carnet = req.params.carnet as string;
 
@@ -113,6 +116,7 @@ estudianteRouter.get(
   "/estudiantes/:carnet/secciones-cursando",
   requireAuth,
   requireOwnCarnet,
+  requirePermission("plan:own"),
   async (req: Request, res: Response) => {
     const carnet = req.params.carnet as string;
 
@@ -131,6 +135,35 @@ estudianteRouter.get(
 );
 
 /**
+ * GET /api/estudiantes/:carnet/agenda?periodo=
+ *
+ * Lo que los profesores del estudiante publicaron para ese ciclo: semanas
+ * del ciclo, evaluaciones VISIBLES de sus secciones y el horario propio
+ * visible (consulta...) de sus profesores. Mismas reglas de período que
+ * /secciones-cursando. Ver agenda-estudiante.service.ts.
+ */
+estudianteRouter.get(
+  "/estudiantes/:carnet/agenda",
+  requireAuth,
+  requireOwnCarnet,
+  requirePermission("plan:own"),
+  async (req: Request, res: Response) => {
+    const carnet = req.params.carnet as string;
+
+    try {
+      return res.json(await obtenerAgendaEstudiante(carnet, readPeriodQuery(req.query.periodo)));
+    } catch (err) {
+      if (err instanceof EstudianteNoEncontradoError) {
+        return res.status(404).json({ error: err.message });
+      }
+      if (respondPeriodError(err, res)) return;
+      console.error("Error en GET /estudiantes/:carnet/agenda", err);
+      return res.status(500).json({ error: "Error interno del servidor" });
+    }
+  }
+);
+
+/**
  * GET /api/estudiantes/:carnet/periodos-horario
  *
  * Períodos del selector de Mi Horario: los activos más los finalizados
@@ -141,6 +174,7 @@ estudianteRouter.get(
   "/estudiantes/:carnet/periodos-horario",
   requireAuth,
   requireOwnCarnet,
+  requirePermission("plan:own"),
   async (req: Request, res: Response) => {
     const carnet = req.params.carnet as string;
     try {
@@ -167,6 +201,7 @@ estudianteRouter.post(
   "/estudiantes/:carnet/matricula",
   requireAuth,
   requireOwnCarnet,
+  requirePermission("plan:own"),
   async (req: Request, res: Response) => {
     const carnet = req.params.carnet as string;
     const { nrcs } = req.body as { nrcs?: unknown };
@@ -224,6 +259,7 @@ estudianteRouter.post(
   "/estudiantes/:carnet/historial",
   requireAuth,
   requireOwnCarnet,
+  requirePermission("plan:own"),
   async (req: Request, res: Response) => {
     const carnet = req.params.carnet as string;
     const { codigoCurso } = req.body ?? {};
@@ -259,6 +295,7 @@ estudianteRouter.delete(
   "/estudiantes/:carnet/historial/:codigoCurso",
   requireAuth,
   requireOwnCarnet,
+  requirePermission("plan:own"),
   async (req: Request, res: Response) => {
     const carnet = req.params.carnet as string;
     const codigoCurso = req.params.codigoCurso as string;
@@ -292,6 +329,7 @@ estudianteRouter.patch(
   "/estudiantes/:carnet/historial/:codigoCurso",
   requireAuth,
   requireOwnCarnet,
+  requirePermission("plan:own"),
   async (req: Request, res: Response) => {
     const carnet = req.params.carnet as string;
     const codigoCurso = req.params.codigoCurso as string;
@@ -329,6 +367,7 @@ estudianteRouter.get(
   "/estudiantes/:carnet/malla-slots/:slotCodigo/opciones",
   requireAuth,
   requireOwnCarnet,
+  requirePermission("plan:own"),
   async (req: Request, res: Response) => {
     const carnet = req.params.carnet as string;
     const slotCodigo = req.params.slotCodigo as string;
@@ -360,6 +399,7 @@ estudianteRouter.post(
   "/estudiantes/:carnet/malla-slots/:slotCodigo",
   requireAuth,
   requireOwnCarnet,
+  requirePermission("plan:own"),
   async (req: Request, res: Response) => {
     const carnet = req.params.carnet as string;
     const slotCodigo = req.params.slotCodigo as string;
@@ -401,6 +441,7 @@ estudianteRouter.delete(
   "/estudiantes/:carnet/malla-slots/:slotCodigo",
   requireAuth,
   requireOwnCarnet,
+  requirePermission("plan:own"),
   async (req: Request, res: Response) => {
     const carnet = req.params.carnet as string;
     const slotCodigo = req.params.slotCodigo as string;

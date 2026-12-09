@@ -1,8 +1,16 @@
 import { NavLink } from "react-router-dom"
 import { cn } from "@/lib/utils"
 import { useHorarioStore } from "@/store/horarioStore"
-import { NAV_ITEMS, RUTA_BORRADOR } from "./navigation"
+import { useNavegacion } from "@/hooks/useNavegacion"
+import { RUTA_BORRADOR, type GrupoNav } from "./navigation"
 import { UsuarioActual } from "./UsuarioActual"
+
+/** Rótulo sobre cada grupo del menú; planificación (lo principal) no lleva. */
+const ROTULO_GRUPO: Record<GrupoNav, string | null> = {
+  planificacion: null,
+  docencia: "Docencia",
+  administracion: "Administración",
+}
 
 /**
  * Contenido del sidebar, sin el contenedor de posicionamiento (eso lo
@@ -16,9 +24,12 @@ import { UsuarioActual } from "./UsuarioActual"
  *   cambiaba de alto y la lista "saltaba" al navegar.
  * - Reconocer en vez de recordar: si hay secciones en el borrador sin
  *   confirmar, Mis Cursos lo dice con un número.
+ * - Cada persona ve solo sus destinos (useNavegacion); los de docencia y
+ *   administración llevan un rótulo de grupo encima (región común).
  */
 export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const borrador = useHorarioStore((s) => s.seccionesManuales.length)
+  const items = useNavegacion()
 
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
@@ -36,11 +47,18 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       <div className="mx-4 mb-2 border-t border-sidebar-border" />
 
       <nav aria-label="Navegación principal" className="flex flex-1 flex-col gap-1 px-2">
-        {NAV_ITEMS.map((item) => {
+        {items.map((item, i) => {
           const contador = item.to === RUTA_BORRADOR ? borrador : 0
+          // El rótulo va solo donde EMPIEZA un grupo con nombre.
+          const rotulo = item.grupo !== items[i - 1]?.grupo ? ROTULO_GRUPO[item.grupo] : null
           return (
+            <div key={item.to} className="flex flex-col">
+            {rotulo && (
+              <p className="mt-3 mb-1 px-3 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                {rotulo}
+              </p>
+            )}
             <NavLink
-              key={item.to}
               to={item.to}
               end={item.to === "/"}
               onClick={onNavigate}
@@ -81,6 +99,7 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
                 </>
               )}
             </NavLink>
+            </div>
           )
         })}
       </nav>

@@ -3,26 +3,40 @@ import type { Request, Response } from "express";
 import {
   registrar,
   login,
-  obtenerPorCarnet,
-  CarnetOCorreoDuplicadoError,
+  obtenerSesion,
+  IdentificacionOCorreoDuplicadoError,
+  IdentificacionInvalidaError,
   CarreraNoEncontradaError,
   CredencialesInvalidasError,
-  EstudianteNoEncontradoError,
+  UsuarioNoEncontradoError,
 } from "../services/auth.service";
 import { requireAuth } from "../middleware/requireAuth";
 
 export const authRouter = Router();
 
 /**
+ * Identificación del body. Acepta "carnet" (nombre anterior a V12) solo
+ * durante la transición: frontend y backend se despliegan por separado, y
+ * un frontend viejo contra un backend nuevo no debe dejar a nadie afuera.
+ * TODO(contract V13): quitar el respaldo a "carnet".
+ */
+function identificacionDe(body: Record<string, unknown> | undefined): string | null {
+  const valor = body?.identificacion ?? body?.carnet;
+  return typeof valor === "string" && valor.trim() !== "" ? valor : null;
+}
+
+/**
  * POST /api/auth/registro
- * Body: { carnet, nombre, correo, password, carreraSigla }
+ * Body: { identificacion, nombre, correo, password, carreraSigla }
+ * Crea la cuenta con rol estudiante (el rol solo lo cambia un superadmin).
  */
 authRouter.post("/auth/registro", async (req: Request, res: Response) => {
-  const { carnet, nombre, correo, password, carreraSigla } = req.body ?? {};
+  const identificacion = identificacionDe(req.body);
+  const { nombre, correo, password, carreraSigla } = req.body ?? {};
 
-  if (!carnet || !nombre || !correo || !password || !carreraSigla) {
+  if (!identificacion || !nombre || !correo || !password || !carreraSigla) {
     res.status(400).json({
-      error: "carnet, nombre, correo, password y carreraSigla son requeridos",
+      error: "identificacion, nombre, correo, password y carreraSigla son requeridos",
     });
     return;
   }
@@ -32,14 +46,14 @@ authRouter.post("/auth/registro", async (req: Request, res: Response) => {
   }
 
   try {
-    const sesion = await registrar({ carnet, nombre, correo, password, carreraSigla });
+    const sesion = await registrar({ identificacion, nombre, correo, password, carreraSigla });
     res.status(201).json(sesion);
   } catch (err) {
-    if (err instanceof CarreraNoEncontradaError) {
+    if (err instanceof IdentificacionInvalidaError || err instanceof CarreraNoEncontradaError) {
       res.status(400).json({ error: err.message });
       return;
     }
-    if (err instanceof CarnetOCorreoDuplicadoError) {
+    if (err instanceof IdentificacionOCorreoDuplicadoError) {
       res.status(409).json({ error: err.message });
       return;
     }
@@ -50,18 +64,19 @@ authRouter.post("/auth/registro", async (req: Request, res: Response) => {
 
 /**
  * POST /api/auth/login
- * Body: { carnet, password }
+ * Body: { identificacion, password }
  */
 authRouter.post("/auth/login", async (req: Request, res: Response) => {
-  const { carnet, password } = req.body ?? {};
+  const identificacion = identificacionDe(req.body);
+  const { password } = req.body ?? {};
 
-  if (!carnet || !password) {
-    res.status(400).json({ error: "carnet y password son requeridos" });
+  if (!identificacion || !password) {
+    res.status(400).json({ error: "identificacion y password son requeridos" });
     return;
   }
 
   try {
-    const sesion = await login({ carnet, password });
+    const sesion = await login({ identificacion, password });
     res.json(sesion);
   } catch (err) {
     if (err instanceof CredencialesInvalidasError) {
@@ -75,16 +90,14 @@ authRouter.post("/auth/login", async (req: Request, res: Response) => {
 
 /**
  * GET /api/auth/me
- * Hidrata la sesión del frontend a partir del token guardado en
- * localStorage, sin que el estudiante tenga que loguearse de nuevo en
- * cada refresh de página.
+ * Rehidrata la sesión del frontend ({ usuario, estudiante }) a partir del
+ * token guardado, sin volver a iniciar sesión en cada recarga.
  */
 authRouter.get("/auth/me", requireAuth, async (req: Request, res: Response) => {
   try {
-    const estudiante = await obtenerPorCarnet(req.auth!.carnet);
-    res.json({ estudiante });
+    res.json(await obtenerSesion(req.auth!.idUsuario));
   } catch (err) {
-    if (err instanceof EstudianteNoEncontradoError) {
+    if (err instanceof UsuarioNoEncontradoError) {
       res.status(404).json({ error: err.message });
       return;
     }

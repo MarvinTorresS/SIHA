@@ -25,7 +25,7 @@ interface HeaderProps {
  * que ninguna página necesita pasar props nuevas.
  */
 export function Header({ title, description, actions }: HeaderProps) {
-  const hayUsuario = useAuthStore((s) => s.estudiante !== null)
+  const hayUsuario = useAuthStore((s) => s.usuario !== null)
   const theme = useThemeStore((s) => s.theme)
   const toggleTheme = useThemeStore((s) => s.toggleTheme)
 

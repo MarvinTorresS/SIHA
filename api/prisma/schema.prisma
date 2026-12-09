@@ -74,6 +74,7 @@ model periodo {
   creado_en       DateTime          @default(now()) @db.Timestamptz(6)
   historial_curso historial_curso[]
   seccion         seccion[]
+  bloque_personal bloque_personal[]
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -98,7 +99,45 @@ model profesor {
   nombre      String    @unique(map: "uq_profesor_nombre") @db.VarChar(200)
   correo      String?   @db.VarChar(150)
   creado_en   DateTime  @default(now()) @db.Timestamptz(6)
+  /// Cuenta vinculada por el superadmin (V12); null = profesor sin cuenta en SIHA.
+  id_usuario  Int?      @unique(map: "uq_profesor_usuario")
   seccion     seccion[]
+  usuario     usuario?  @relation(fields: [id_usuario], references: [id_usuario], onDelete: SetNull, onUpdate: NoAction, map: "fk_profesor_usuario")
+  /// Bloques propios del profesor (V14).
+  bloque_personal bloque_personal[]
+}
+
+/// Identidad y acceso (V12). El perfil académico vive en estudiante.
+model usuario {
+  id_usuario          Int         @id @default(autoincrement())
+  identificacion      String      @unique(map: "uq_usuario_identificacion") @db.VarChar(20)
+  tipo_identificacion String      @default("otro") @db.VarChar(10)
+  nombre              String      @db.VarChar(200)
+  correo              String      @unique(map: "uq_usuario_correo") @db.VarChar(150)
+  password_hash       String      @db.VarChar(100)
+  rol                 String      @default("estudiante") @db.VarChar(20)
+  version_sesion      Int         @default(0)
+  creado_en           DateTime    @default(now()) @db.Timestamptz(6)
+  estudiante          estudiante?
+  profesor            profesor?
+  /// Cambios de rol que recibió esta cuenta (V13).
+  cambios_de_rol      auditoria_rol[] @relation("auditoria_rol_usuario")
+  /// Cambios de rol que esta cuenta hizo como superadmin (V13).
+  cambios_hechos      auditoria_rol[] @relation("auditoria_rol_actor")
+}
+
+/// Historial de cambios de rol (V13). Solo inserciones.
+model auditoria_rol {
+  id_auditoria Int      @id @default(autoincrement())
+  id_usuario   Int
+  id_actor     Int?
+  rol_anterior String   @db.VarChar(20)
+  rol_nuevo    String   @db.VarChar(20)
+  creado_en    DateTime @default(now()) @db.Timestamptz(6)
+  usuario      usuario  @relation("auditoria_rol_usuario", fields: [id_usuario], references: [id_usuario], onDelete: Cascade, onUpdate: NoAction, map: "fk_auditoria_rol_usuario")
+  actor        usuario? @relation("auditoria_rol_actor", fields: [id_actor], references: [id_usuario], onDelete: SetNull, onUpdate: NoAction, map: "fk_auditoria_rol_actor")
+
+  @@index([id_usuario, creado_en], map: "ix_auditoria_rol_usuario")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -127,6 +166,7 @@ model seccion {
   estado_oferta       String            @default("activa") @db.VarChar(10)
   historial_curso     historial_curso[]
   horario_bloque      horario_bloque[]
+  evaluacion          evaluacion[]
   curso               curso?            @relation(fields: [id_curso], references: [id_curso], onUpdate: NoAction)
   periodo             periodo           @relation(fields: [id_periodo], references: [id_periodo], onUpdate: NoAction)
   profesor            profesor?         @relation(fields: [id_profesor], references: [id_profesor], onUpdate: NoAction)
@@ -145,9 +185,12 @@ model estudiante {
   correo          String            @unique(map: "uq_estudiante_correo") @db.VarChar(150)
   id_carrera      Int
   ciclo_actual_id String            @default("") @db.VarChar(10)
-  password_hash   String            @db.VarChar(100)
+  /// OBSOLETA desde V12 (la contraseña vive en usuario); se borra al contraer.
+  password_hash   String?           @db.VarChar(100)
   creado_en       DateTime          @default(now()) @db.Timestamptz(6)
+  id_usuario      Int               @unique(map: "uq_estudiante_usuario")
   carrera         carrera           @relation(fields: [id_carrera], references: [id_carrera], onUpdate: NoAction, map: "fk_estudiante_carrera")
+  usuario         usuario           @relation(fields: [id_usuario], references: [id_usuario], onDelete: Cascade, onUpdate: NoAction, map: "fk_estudiante_usuario")
   historial       historial_curso[]
 
   @@index([id_carrera], map: "ix_estudiante_carrera")
@@ -198,4 +241,44 @@ model curso_carrera {
 
   @@id([id_curso, id_carrera])
   @@index([id_carrera], map: "ix_curso_carrera_carrera")
+}
+
+/// Bloques semanales propios del profesor (V14): consulta, reunión... Se repiten todas las semanas del período.
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model bloque_personal {
+  id_bloque      Int      @id @default(autoincrement())
+  id_profesor    Int
+  id_periodo     Int
+  tipo           String   @db.VarChar(20)
+  dia            String   @db.VarChar(10)
+  hora_inicio    DateTime @db.Time(6)
+  hora_fin       DateTime @db.Time(6)
+  modalidad      String   @default("presencial") @db.VarChar(10)
+  lugar          String   @default("") @db.VarChar(120)
+  enlace         String   @default("") @db.VarChar(500)
+  nota           String   @default("") @db.VarChar(200)
+  visible        Boolean  @default(true)
+  creado_en      DateTime @default(now()) @db.Timestamptz(6)
+  actualizado_en DateTime @default(now()) @db.Timestamptz(6)
+  profesor       profesor @relation(fields: [id_profesor], references: [id_profesor], onDelete: Cascade, onUpdate: NoAction, map: "fk_bloque_personal_profesor")
+  periodo        periodo  @relation(fields: [id_periodo], references: [id_periodo], onDelete: Cascade, onUpdate: NoAction, map: "fk_bloque_personal_periodo")
+
+  @@index([id_profesor, id_periodo], map: "ix_bloque_personal_profesor_periodo")
+}
+
+/// Evaluaciones de una sección en una semana del ciclo (V14). El dueño es seccion.id_profesor.
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model evaluacion {
+  id_evaluacion  Int      @id @default(autoincrement())
+  id_seccion     Int
+  tipo           String   @db.VarChar(20)
+  semana         Int      @db.SmallInt
+  dia            String   @db.VarChar(10)
+  titulo         String   @default("") @db.VarChar(120)
+  visible        Boolean  @default(true)
+  creado_en      DateTime @default(now()) @db.Timestamptz(6)
+  actualizado_en DateTime @default(now()) @db.Timestamptz(6)
+  seccion        seccion  @relation(fields: [id_seccion], references: [id_seccion], onDelete: Cascade, onUpdate: NoAction, map: "fk_evaluacion_seccion")
+
+  @@index([id_seccion, semana], map: "ix_evaluacion_seccion_semana")
 }

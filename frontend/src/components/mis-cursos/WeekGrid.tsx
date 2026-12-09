@@ -52,6 +52,18 @@ const DENSITY = {
     axisWidth: 34,
     showTime: true,
   },
+  // Vista del profesor en escritorio: la grilla es también donde se
+  // AGREGA (tocar un espacio libre), así que cada hora es un blanco más
+  // grande (ley de Fitts) y un bloque de 1 h alcanza para nombre + hora.
+  spacious: {
+    pxPerHour: 40,
+    lineHeight: 14.5,
+    blockText: "text-[12px]",
+    dayText: "text-xs",
+    axisText: "text-[11px]",
+    axisWidth: 36,
+    showTime: true,
+  },
 } as const
 
 export type WeekDensity = keyof typeof DENSITY
@@ -85,7 +97,35 @@ export interface WeekGridProps {
   /** Día de hoy ("Jueves"): su encabezado y su columna se resaltan para
    * ubicarse de un vistazo (reconocer en vez de recordar). */
   today?: string | null
+  /** Bloques que no son secciones (los propios del profesor). Comparten
+   * carriles con las clases: si se cruzan, se ven lado a lado. */
+  extraBlocks?: WeekGridExtra[]
+  /** Fecha bajo el nombre de cada día ("8 feb"). */
+  dayDates?: Partial<Record<string, string>>
+  /** Contenido bajo el encabezado de cada día (ej. evaluaciones de esa
+   * fecha). La fila solo se dibuja si algún día trae algo. */
+  dayExtras?: Partial<Record<string, React.ReactNode>>
+  /** Si se pasa, cada hora libre se puede tocar para agregar algo ahí. */
+  onSlotClick?: (dia: string, horaInicio: string) => void
 }
+
+/** Bloque no-sección dibujado en la grilla (ver extraBlocks). */
+export interface WeekGridExtra {
+  key: string
+  dia: string
+  horaInicio: string
+  horaFin: string
+  titulo: string
+  /** "visible": lo ven los estudiantes (borde azul UNA); "privado": solo él. */
+  tone: "visible" | "privado"
+  /** Descripción completa para lectores de pantalla y el tooltip. */
+  ariaLabel: string
+  onSelect?: () => void
+}
+
+type PlacedItem =
+  | { kind: "seccion"; section: Seccion; dia: string; start: number; end: number; horaInicio: string; horaFin: string }
+  | { kind: "extra"; extra: WeekGridExtra; dia: string; start: number; end: number; horaInicio: string; horaFin: string }
 
 /**
  * Grilla semanal pura (sin encabezado ni estado propio): días a lo ancho
@@ -104,21 +144,37 @@ export function WeekGrid({
   emptyHint,
   showLegend = true,
   today = null,
+  extraBlocks,
+  dayDates,
+  dayExtras,
+  onSlotClick,
 }: WeekGridProps) {
   const d = DENSITY[density]
   const pxPerHour = collapsed ? COLLAPSED_PX_PER_HOUR : d.pxPerHour
 
   const layout = useMemo(() => {
-    const blocks = sections.flatMap((section) =>
-      section.horarios.map((h) => ({
-        section,
-        dia: h.dia,
-        start: toMinutes(h.horaInicio),
-        end: toMinutes(h.horaFin),
-        horaInicio: h.horaInicio,
-        horaFin: h.horaFin,
-      }))
-    )
+    const blocks: PlacedItem[] = [
+      ...sections.flatMap((section) =>
+        section.horarios.map((h) => ({
+          kind: "seccion" as const,
+          section,
+          dia: h.dia,
+          start: toMinutes(h.horaInicio),
+          end: toMinutes(h.horaFin),
+          horaInicio: h.horaInicio,
+          horaFin: h.horaFin,
+        }))
+      ),
+      ...(extraBlocks ?? []).map((extra) => ({
+        kind: "extra" as const,
+        extra,
+        dia: extra.dia,
+        start: toMinutes(extra.horaInicio),
+        end: toMinutes(extra.horaFin),
+        horaInicio: extra.horaInicio,
+        horaFin: extra.horaFin,
+      })),
+    ]
     // Domingo solo aparece si algún curso lo usa: casi nunca pasa, y una
     // columna vacía le quita ancho a las otras seis.
     const days: string[] = blocks.some((b) => b.dia === "Domingo") ? [...WEEK_DAYS, "Domingo"] : [...WEEK_DAYS]
@@ -126,7 +182,7 @@ export function WeekGrid({
     const endHour = Math.max(DEFAULT_END_HOUR, ...blocks.map((b) => Math.ceil(b.end / 60)))
     const byDay = days.map((dia) => ({ dia, ...assignLanes(blocks.filter((b) => b.dia === dia)) }))
     return { days, startHour, endHour, byDay, isEmpty: blocks.length === 0 }
-  }, [sections])
+  }, [sections, extraBlocks])
 
   const { days, startHour, endHour, byDay, isEmpty } = layout
   const totalHeight = (endHour - startHour) * pxPerHour
@@ -153,9 +209,27 @@ export function WeekGrid({
             >
               {SHORT_DAY[dia]}
             </span>
+            {dayDates?.[dia] && (
+              <span className={`mt-0.5 block font-normal tabular-nums ${dia === today ? "text-foreground" : "text-muted-foreground"}`}>
+                {dayDates[dia]}
+              </span>
+            )}
           </span>
         ))}
       </div>
+
+      {/* Fila de la fecha (región común): lo que pasa ESE día y no a una
+          hora fija, como una evaluación. Solo existe si algún día trae algo. */}
+      {dayExtras && days.some((dia) => dayExtras[dia]) && (
+        <div className="grid pb-1" style={{ gridTemplateColumns: columns }}>
+          <span />
+          {days.map((dia) => (
+            <div key={dia} className="min-w-0 px-0.5">
+              {dayExtras[dia]}
+            </div>
+          ))}
+        </div>
+      )}
 
       <div
         className={`relative grid transition-[height,grid-template-columns] ${SMOOTH}`}
@@ -186,7 +260,69 @@ export function WeekGrid({
               />
             ))}
 
-            {placed.map((b) => {
+            {/* Cada hora libre es un botón: tocarla abre el formulario con
+                ese día y esa hora ya puestos. tabIndex -1: con teclado se
+                usa el botón "Agregar" (84 paradas de Tab serían un muro). */}
+            {onSlotClick &&
+              hourMarks.slice(0, -1).map((h) => {
+                const hora = `${String(h).padStart(2, "0")}:00`
+                return (
+                  <button
+                    key={`slot-${h}`}
+                    type="button"
+                    tabIndex={-1}
+                    aria-hidden
+                    onClick={() => onSlotClick(dia, hora)}
+                    className="group/slot absolute inset-x-0 flex cursor-pointer items-start justify-center rounded-sm hover:bg-foreground/[0.04]"
+                    style={{ top: (h - startHour) * pxPerHour, height: pxPerHour }}
+                  >
+                    <span className="pt-0.5 text-[10px] font-medium text-muted-foreground opacity-0 group-hover/slot:opacity-100">
+                      + {hora}
+                    </span>
+                  </button>
+                )
+              })}
+
+            {placed.map((item) => {
+              if (item.kind === "extra") {
+                const top = ((item.start - startHour * 60) / 60) * pxPerHour
+                const height = ((item.end - item.start) / 60) * pxPerHour - 1
+                const width = 100 / laneCount
+                const totalLines = Math.max(1, Math.floor((height - 4) / d.lineHeight))
+                const showTime = d.showTime && !collapsed && totalLines >= 2
+                const e = item.extra
+                const Tag = e.onSelect ? "button" : "div"
+                return (
+                  <Tag
+                    key={e.key}
+                    {...(e.onSelect ? { type: "button" as const, onClick: e.onSelect } : {})}
+                    title={e.ariaLabel}
+                    aria-label={e.ariaLabel}
+                    className={`absolute overflow-hidden rounded-[5px] border border-dashed px-[3px] py-[2px] text-left transition-[top,height,opacity] ${SMOOTH} ${
+                      e.tone === "visible"
+                        ? "border-bloque-propio/70 bg-bloque-propio-bg text-bloque-propio"
+                        : "border-muted-foreground/60 bg-muted text-muted-foreground"
+                    } ${e.onSelect ? "cursor-pointer hover:brightness-95 focus-visible:outline-2 focus-visible:outline-ring" : ""} ${
+                      highlightCodigo !== null ? "opacity-45" : ""
+                    }`}
+                    style={{
+                      top,
+                      height,
+                      left: `calc(${item.lane * width}% + 1px)`,
+                      width: `calc(${width}% - 2px)`,
+                      zIndex: 1,
+                    }}
+                  >
+                    <span className={`block truncate font-semibold leading-[1.15] ${d.blockText}`}>{e.titulo}</span>
+                    {showTime && (
+                      <span className={`block tabular-nums opacity-80 ${d.blockText}`}>
+                        {e.horaInicio}–{e.horaFin}
+                      </span>
+                    )}
+                  </Tag>
+                )
+              }
+              const b = item
               const area = resolverArea(b.section.codigoCurso)
               const inConflict = (conflictsByNrc.get(b.section.nrc) ?? []).length > 0
               const isPreview = b.section.nrc === previewNrc

@@ -1,6 +1,8 @@
 import { useState } from "react"
+import { CheckCircle2, Loader2 } from "lucide-react"
 import { Link, Navigate, useNavigate } from "react-router-dom"
 import { useAuthStore } from "@/store/authStore"
+import { useConsultaIdentidad, type EstadoConsultaIdentidad } from "@/hooks/useConsultaIdentidad"
 import { ApiError } from "@/services/api"
 import { CARRERAS } from "@/types/academico"
 import type { CarreraSigla } from "@/types/academico"
@@ -19,19 +21,27 @@ import {
 } from "@/components/ui/select"
 
 export function RegistroPage() {
-  const estudiante = useAuthStore((s) => s.estudiante)
+  const usuario = useAuthStore((s) => s.usuario)
   const registrar = useAuthStore((s) => s.registrar)
   const navigate = useNavigate()
 
-  const [carnet, setCarnet] = useState("")
-  const [nombre, setNombre] = useState("")
+  const [identificacion, setIdentificacion] = useState("")
+  // null = la persona no tocó el nombre: se usa el que trajo la consulta.
+  const [nombreManual, setNombreManual] = useState<string | null>(null)
   const [correo, setCorreo] = useState("")
   const [password, setPassword] = useState("")
   const [carreraSigla, setCarreraSigla] = useState<CarreraSigla>("isi")
   const [error, setError] = useState<string | null>(null)
   const [enviando, setEnviando] = useState(false)
 
-  if (estudiante) return <Navigate to="/" replace />
+  // El nombre se DERIVA (no se copia con un efecto): mientras no se edite,
+  // es el encontrado por la cédula; al editarlo, manda lo escrito.
+  const consulta = useConsultaIdentidad(identificacion)
+  const nombreEncontrado = consulta.estado === "encontrada" ? consulta.persona.nombre : null
+  const nombre = nombreManual ?? nombreEncontrado ?? ""
+
+  // "/" redirige a la primera pantalla que corresponda al rol (App.tsx).
+  if (usuario) return <Navigate to="/" replace />
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -44,7 +54,7 @@ export function RegistroPage() {
 
     setEnviando(true)
     try {
-      await registrar({ carnet, nombre, correo, password, carreraSigla })
+      await registrar({ identificacion, nombre, correo, password, carreraSigla })
       navigate("/", { replace: true })
     } catch (err) {
       setError(
@@ -73,18 +83,17 @@ export function RegistroPage() {
             )}
 
             <div className="space-y-1.5">
-              <Label htmlFor="carnet">Identificación</Label>
+              <Label htmlFor="identificacion">Identificación</Label>
               <Input
-                id="carnet"
-                value={carnet}
-                onChange={(e) => setCarnet(e.target.value)}
+                id="identificacion"
+                value={identificacion}
+                onChange={(e) => setIdentificacion(e.target.value)}
                 autoComplete="username"
+                inputMode="numeric"
+                placeholder="Cédula (9 dígitos) o DIMEX"
                 required
               />
-              <p className="text-xs text-muted-foreground">
-                Tu identificación y contraseña de SIHA son independientes de tus
-                credenciales de Banner.
-              </p>
+              <EstadoIdentidad consulta={consulta} />
             </div>
 
             <div className="space-y-1.5">
@@ -92,10 +101,21 @@ export function RegistroPage() {
               <Input
                 id="nombre"
                 value={nombre}
-                onChange={(e) => setNombre(e.target.value)}
+                onChange={(e) => setNombreManual(e.target.value)}
                 autoComplete="name"
                 required
               />
+              {/* Si editó el nombre y difiere del registro, se le ofrece
+                  volver al encontrado con un toque (reconocer > recordar). */}
+              {nombreManual !== null && nombreEncontrado && nombreManual !== nombreEncontrado && (
+                <button
+                  type="button"
+                  onClick={() => setNombreManual(null)}
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  Usar «{nombreEncontrado}»
+                </button>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -155,5 +175,33 @@ export function RegistroPage() {
         </CardContent>
       </Card>
     </main>
+  )
+}
+
+/**
+ * Mensaje bajo la identificación según la consulta del nombre. aria-live:
+ * quien usa lector de pantalla también se entera de que el nombre se llenó.
+ */
+function EstadoIdentidad({ consulta }: { consulta: EstadoConsultaIdentidad }) {
+  const base = "flex items-center gap-1.5 text-xs"
+  return (
+    <p aria-live="polite" className={consulta.estado === "encontrada" ? `${base} text-success` : `${base} text-muted-foreground`}>
+      {consulta.estado === "buscando" && (
+        <>
+          <Loader2 className="size-3.5 animate-spin" />
+          Buscando tu nombre…
+        </>
+      )}
+      {consulta.estado === "encontrada" && (
+        <>
+          <CheckCircle2 className="size-3.5" />
+          Encontramos tu nombre. Revisá que esté correcto.
+        </>
+      )}
+      {consulta.estado === "no_encontrada" && "No encontramos esa identificación: escribí tu nombre."}
+      {consulta.estado === "no_disponible" && "No pudimos consultar tu nombre en este momento: escribilo."}
+      {consulta.estado === "inactiva" &&
+        "Tu identificación y contraseña de SIHA son independientes de tus credenciales de Banner."}
+    </p>
   )
 }

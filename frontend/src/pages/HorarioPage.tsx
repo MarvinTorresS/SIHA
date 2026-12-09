@@ -1,8 +1,12 @@
 import { useEffect, useMemo } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "react-router-dom"
+import { toast } from "sonner"
 import { CalendarClock, ClipboardList, Lock } from "lucide-react"
+import { evaluacionesPorDia } from "@/components/docencia/evaluacionesPorDia"
+import { SemanaNavegador } from "@/components/docencia/SemanaNavegador"
 import { Header } from "@/components/layout/Header"
+import { AvisosDelCurso } from "@/components/mi-horario/AvisosDelCurso"
 import { MetricasHorario } from "@/components/mis-cursos/MetricasHorario"
 import { WeekGrid } from "@/components/mis-cursos/WeekGrid"
 import { DownloadScheduleButton } from "@/components/shared/DownloadScheduleButton"
@@ -14,12 +18,28 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { DESKTOP_QUERY, useMediaQuery } from "@/hooks/useMediaQuery"
 import { usePeriodoHorario } from "@/hooks/usePeriodoSeleccionado"
+import { useSemanaCiclo } from "@/hooks/useSemanaCiclo"
+import {
+  cuandoEvaluacion,
+  etiquetaEvaluacion,
+  evaluacionesPorSemana,
+  fechaCorta,
+  fechasDeSemana,
+  nombreEvaluacion,
+  ordenarEvaluaciones,
+  rangoDeSemana,
+} from "@/lib/docencia"
 import { conflictingNrcs } from "@/lib/schedule/conflicts"
 import { aClasesSemanales, diaDeHoy, ordenarPorPrimerBloque } from "@/lib/schedule/proximaClase"
+import { formatearTitulo } from "@/lib/texto"
 import { ApiError } from "@/services/api"
 import { miHorarioService } from "@/services/mi-horario.service"
 import { useAuthStore } from "@/store/authStore"
 import { useResaltadoStore } from "@/store/resaltadoStore"
+import type { CalendarioCiclo, EvaluacionPublica } from "@/types/docencia"
+import type { CursoMatriculadoItem } from "@/types/seccion"
+
+const CALENDARIO_VACIO: CalendarioCiclo = { inicio: null, semanas: 16 }
 
 /**
  * Mi Horario — consulta (solo lectura) de las secciones "cursando" del
@@ -35,6 +55,11 @@ import { useResaltadoStore } from "@/store/resaltadoStore"
  * calendario (7 días con ancho mínimo, 7:00–22:00 fijo y bloques de alto
  * mínimo con todo el detalle adentro), así que la misma semana se veía
  * distinta según la pantalla.
+ *
+ * Semanas del ciclo y lo que publican los profesores (agenda): mismo
+ * navegador de semanas que Mis secciones (similitud: profesor y estudiante
+ * hablan de "la semana 4" igual). Las evaluaciones van en la fila de la
+ * fecha de la grilla; la consulta del profesor, en la tarjeta de su curso.
  */
 export function HorarioPage() {
   const estudiante = useAuthStore((s) => s.estudiante)
@@ -52,7 +77,16 @@ export function HorarioPage() {
     queryFn: () => miHorarioService.obtenerSeccionesCursando(estudiante!.carnet, periodo!.codigo),
     enabled: !!estudiante && !!periodo,
   })
+  // Lo que publicaron sus profesores (evaluaciones y consulta visibles).
+  const { data: agenda } = useQuery({
+    queryKey: ["agenda-estudiante", estudiante?.carnet, periodo?.codigo],
+    queryFn: () => miHorarioService.obtenerAgenda(estudiante!.carnet, periodo!.codigo),
+    enabled: !!estudiante && !!periodo,
+  })
   const error = errorSecciones ?? errorPeriodos
+  const calendario = agenda?.calendario ?? CALENDARIO_VACIO
+  const evaluaciones = useMemo(() => agenda?.evaluaciones ?? [], [agenda])
+  const { semana, setSemana, hoy, esSemanaDeHoy } = useSemanaCiclo(calendario, periodo?.codigo)
 
   // Un horario confirmado también puede tener choques (ej. se matriculó
   // por fuera de SIHA): se pintan en ámbar igual que en Mis Cursos.
@@ -77,6 +111,39 @@ export function HorarioPage() {
 
   // "Próxima clase" y "Hoy" solo tienen sentido en el ciclo en curso.
   const esCicloEnCurso = !!periodo?.esPredeterminado && !periodo?.finalizado
+
+  // --- Semana del ciclo ---------------------------------------------------------
+  const evalsPorSemana = useMemo(() => evaluacionesPorSemana(evaluaciones), [evaluaciones])
+  const fechas = fechasDeSemana(calendario, semana)
+  const dayDates = fechas
+    ? Object.fromEntries(Object.entries(fechas).map(([dia, f]) => [dia, fechaCorta(f)]))
+    : undefined
+  const cursoDe = (nrc: string) => formatearTitulo(data?.find((s) => s.nrc === nrc)?.titulo ?? nrc)
+  // En el celular el chip se corta ("P…"): tocarlo muestra el detalle
+  // completo (reconocer en vez de recordar), sin salir de la semana.
+  const verEvaluacion = (e: EvaluacionPublica) =>
+    toast(`${nombreEvaluacion(e)} · ${cursoDe(e.nrc)}`, {
+      id: "evaluacion-detalle",
+      description: e.titulo ? `${etiquetaEvaluacion(e.tipo)} · ${cuandoEvaluacion(calendario, e)}` : cuandoEvaluacion(calendario, e),
+    })
+  const dayExtras = evaluacionesPorDia(
+    evaluaciones.filter((e) => e.semana === semana),
+    cursoDe,
+    verEvaluacion,
+    "ver el detalle"
+  )
+
+  // Pie de cada tarjeta: próximas evaluaciones de ESE curso y la consulta de su profesor.
+  const desdeSemana = hoy.semana ?? 1
+  const avisosDe = (curso: CursoMatriculadoItem) => (
+    <AvisosDelCurso
+      calendario={calendario}
+      evaluaciones={evaluaciones
+        .filter((e) => e.nrc === curso.nrc && e.semana >= desdeSemana)
+        .sort(ordenarEvaluaciones)}
+      bloques={(agenda?.bloquesProfesores ?? []).filter((b) => !!curso.profesor && b.profesor === curso.profesor)}
+    />
+  )
 
   return (
     <>
@@ -146,41 +213,51 @@ export function HorarioPage() {
             {/* Región común: métricas + semana + descarga en UNA tarjeta,
                 igual que el panel "Tu horario" de Mis Cursos (similitud). */}
             <section aria-label="Tu semana" className="rounded-xl border border-border bg-card shadow-sm">
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-                {/* Celular: [título · PNG] arriba y las métricas en su propia
-                    fila; escritorio: todo en una línea. `order` cambia el
-                    orden visual sin duplicar el JSX. */}
-                <h2 className="order-1 text-base font-semibold">Tu semana</h2>
-                <div className="order-3 basis-full xl:order-2 xl:basis-auto">
-                  <MetricasHorario resumen={resumen} size={isDesktop ? "lg" : "sm"} />
-                </div>
-                <div className="order-2 ml-auto xl:order-3">
-                  {/* Cursos y créditos ya van en las métricas de la imagen. */}
-                  <DownloadScheduleButton
-                    sections={data}
-                    compact={!isDesktop}
-                    fileName={`horario-${periodo?.codigo ?? "ciclo"}.png`}
-                    title={`Mi horario · ${periodo?.nombre ?? ""}`}
-                    subtitle={estudiante?.carrera.nombre ?? ""}
-                  />
-                </div>
+              <h2 className="sr-only">Tu semana</h2>
+              <div className="border-b border-border/70 px-3 pt-2 pb-3 md:px-4">
+                {/* Proximidad: semana, métricas y descarga en una sola franja,
+                    igual que Mis secciones. */}
+                <SemanaNavegador
+                  semana={semana}
+                  total={calendario.semanas}
+                  rango={rangoDeSemana(calendario, semana)}
+                  semanaHoy={hoy.semana}
+                  momento={hoy.momento}
+                  evaluacionesPorSemana={evalsPorSemana}
+                  onChange={setSemana}
+                  acciones={
+                    <>
+                      <MetricasHorario resumen={resumen} size="sm" />
+                      {/* Cursos y créditos ya van en las métricas de la imagen. */}
+                      <DownloadScheduleButton
+                        sections={data}
+                        compact
+                        fileName={`horario-${periodo?.codigo ?? "ciclo"}.png`}
+                        title={`Mi horario · ${periodo?.nombre ?? ""}`}
+                        subtitle={estudiante?.carrera.nombre ?? ""}
+                      />
+                    </>
+                  }
+                />
               </div>
-              <div className="px-4 pb-3">
+              <div className="px-3 pt-3 pb-3 md:px-4">
                 <WeekGrid
                   density={isDesktop ? "comfortable" : "compact"}
                   sections={data}
                   conflictsByNrc={conflictsByNrc}
                   previewNrc={null}
                   highlightCodigo={highlight}
-                  today={esCicloEnCurso ? diaDeHoy() : null}
+                  today={esCicloEnCurso && esSemanaDeHoy ? diaDeHoy() : null}
                   showLegend={false}
+                  dayDates={dayDates}
+                  dayExtras={dayExtras}
                 />
               </div>
             </section>
 
             <section aria-label="Tus cursos" className="space-y-3">
               <h2 className="text-base font-semibold">Tus cursos</h2>
-              <CursosMatriculadosGrid cursos={seccionesOrdenadas} />
+              <CursosMatriculadosGrid cursos={seccionesOrdenadas} renderExtra={avisosDe} />
             </section>
           </>
         )}

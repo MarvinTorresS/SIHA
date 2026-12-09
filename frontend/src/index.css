@@ -104,6 +104,12 @@
      de "Cursando" (--estado-cursando), para no pisar esos significados. */
   --prereq-link: #3b82f6;
 
+  /* Horario propio del profesor (Mis secciones): consulta, reuniones...
+     Azul UNA porque es "información institucional del profesor", con borde
+     punteado para distinguirlo de las clases de Banner (color de área). */
+  --bloque-propio: #001489;
+  --bloque-propio-bg: #eef1fb;
+
   /* Outline del modo edición ("Marcar cursos aprobados" en la malla) --
      gris neutro (mismo valor que --foreground, para contraste máximo
      garantizado contra --card en cada tema -- --muted-foreground se
@@ -200,6 +206,9 @@
   --area-general-bg: #1e293b;
 
   --prereq-link: #60a5fa;
+  /* En oscuro, el Azul UNA no se lee como texto: versión clara del mismo tono. */
+  --bloque-propio: #a5b4fc;
+  --bloque-propio-bg: #1a2147;
 
   --edit-mode-ring: #f4f4f5;
 
@@ -261,6 +270,8 @@
   --color-area-general: var(--area-general);
   --color-area-general-bg: var(--area-general-bg);
   --color-prereq-link: var(--prereq-link);
+  --color-bloque-propio: var(--bloque-propio);
+  --color-bloque-propio-bg: var(--bloque-propio-bg);
   --color-edit-mode-ring: var(--edit-mode-ring);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);

@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
-import jwt from "jsonwebtoken";
 import { createApp } from "../src/app";
 import { prisma } from "../src/db";
 import { resolvePeriod } from "../src/services/periodo.service";
+import { borrarCuentaDePrueba, crearEstudianteDePrueba } from "./helpers/usuarios";
 
 /**
  * Tests de integracion contra la base de datos real (horarios-db en
@@ -22,12 +22,6 @@ import { resolvePeriod } from "../src/services/periodo.service";
 // arbitrario: el fixture quedaba en un ciclo y la API consultaba otro.
 const app = createApp();
 const CARNET_TEST = "TEST-DESM-999"; // <= VARCHAR(20); "-MAT" suffix used below stays under el límite
-
-function tokenPara(carnet: string, carreraSigla: string): string {
-  return jwt.sign({ carnet, carreraSigla }, process.env.JWT_SECRET!, {
-    expiresIn: "1h",
-  });
-}
 
 describe("DELETE /api/estudiantes/:carnet/historial/:codigoCurso", () => {
   let idEstudiante: number;
@@ -49,22 +43,17 @@ describe("DELETE /api/estudiantes/:carnet/historial/:codigoCurso", () => {
     idCurso = cc.curso.id_curso;
     codigoCurso = cc.curso.codigo;
 
-    const estudiante = await prisma.estudiante.create({
-      data: {
-        carnet: CARNET_TEST,
-        nombre: "Estudiante de Prueba (desmarcarCurso)",
-        correo: `${CARNET_TEST}@test.una.ac.cr`,
-        id_carrera: carreraIsi.id_carrera,
-        password_hash: "no-aplica-en-este-test",
-      },
+    const cuenta = await crearEstudianteDePrueba({
+      carnet: CARNET_TEST,
+      nombre: "Estudiante de Prueba (desmarcarCurso)",
+      idCarrera: carreraIsi.id_carrera,
     });
-    idEstudiante = estudiante.id_estudiante;
-
-    token = tokenPara(CARNET_TEST, carreraIsi.sigla);
+    idEstudiante = cuenta.idEstudiante!;
+    token = cuenta.token;
   });
 
   afterAll(async () => {
-    await prisma.estudiante.delete({ where: { carnet: CARNET_TEST } });
+    await borrarCuentaDePrueba(CARNET_TEST);
   });
 
   it("deshace un curso 'aprobado' -- caso ya existente, no debe romperse al generalizar", async () => {
@@ -150,22 +139,18 @@ describe("POST /api/estudiantes/:carnet/matricula", () => {
     idCurso = cc.curso.id_curso;
     nrcReal = cc.curso.seccion[0].nrc;
 
-    const estudiante = await prisma.estudiante.create({
-      data: {
-        carnet: `${CARNET_TEST}-MAT`,
-        nombre: "Estudiante de Prueba (confirmarMatricula)",
-        correo: `${CARNET_TEST}-mat@test.una.ac.cr`,
-        id_carrera: carreraIsi.id_carrera,
-        password_hash: "no-aplica-en-este-test",
-      },
+    const cuenta = await crearEstudianteDePrueba({
+      carnet: `${CARNET_TEST}-MAT`,
+      nombre: "Estudiante de Prueba (confirmarMatricula)",
+      correo: `${CARNET_TEST}-mat@test.una.ac.cr`,
+      idCarrera: carreraIsi.id_carrera,
     });
-    idEstudiante = estudiante.id_estudiante;
-
-    token = tokenPara(`${CARNET_TEST}-MAT`, carreraIsi.sigla);
+    idEstudiante = cuenta.idEstudiante!;
+    token = cuenta.token;
   });
 
   afterAll(async () => {
-    await prisma.estudiante.deleteMany({ where: { carnet: `${CARNET_TEST}-MAT` } });
+    await borrarCuentaDePrueba(`${CARNET_TEST}-MAT`);
   });
 
   it("confirma la matrícula: el curso queda 'cursando' con la sección real", async () => {
@@ -362,16 +347,13 @@ describe("GET /api/estudiantes/:carnet/secciones-cursando", () => {
     codigoCurso = cc.curso.codigo;
     nrcReal = cc.curso.seccion[0].nrc;
 
-    const estudianteConSeccion = await prisma.estudiante.create({
-      data: {
-        carnet: CARNET_CON_SECCION,
-        nombre: "Estudiante de Prueba (secciones-cursando, con sección)",
-        correo: `${CARNET_CON_SECCION}@test.una.ac.cr`,
-        id_carrera: carreraIsi.id_carrera,
-        password_hash: "no-aplica-en-este-test",
-      },
+    const conSeccion = await crearEstudianteDePrueba({
+      carnet: CARNET_CON_SECCION,
+      nombre: "Estudiante de Prueba (secciones-cursando, con sección)",
+      idCarrera: carreraIsi.id_carrera,
     });
-    idEstudianteConSeccion = estudianteConSeccion.id_estudiante;
+    idEstudianteConSeccion = conSeccion.idEstudiante!;
+    tokenConSeccion = conSeccion.token;
 
     const seccionReal = await prisma.seccion.findFirstOrThrow({ where: { nrc: nrcReal } });
     await prisma.historial_curso.create({
@@ -384,23 +366,17 @@ describe("GET /api/estudiantes/:carnet/secciones-cursando", () => {
       },
     });
 
-    await prisma.estudiante.create({
-      data: {
-        carnet: CARNET_SIN_SECCIONES,
-        nombre: "Estudiante de Prueba (secciones-cursando, sin secciones)",
-        correo: `${CARNET_SIN_SECCIONES}@test.una.ac.cr`,
-        id_carrera: carreraIsi.id_carrera,
-        password_hash: "no-aplica-en-este-test",
-      },
+    const sinSecciones = await crearEstudianteDePrueba({
+      carnet: CARNET_SIN_SECCIONES,
+      nombre: "Estudiante de Prueba (secciones-cursando, sin secciones)",
+      idCarrera: carreraIsi.id_carrera,
     });
-
-    tokenConSeccion = tokenPara(CARNET_CON_SECCION, carreraIsi.sigla);
-    tokenSinSecciones = tokenPara(CARNET_SIN_SECCIONES, carreraIsi.sigla);
+    tokenSinSecciones = sinSecciones.token;
   });
 
   afterAll(async () => {
-    await prisma.estudiante.deleteMany({ where: { carnet: CARNET_CON_SECCION } });
-    await prisma.estudiante.deleteMany({ where: { carnet: CARNET_SIN_SECCIONES } });
+    await borrarCuentaDePrueba(CARNET_CON_SECCION);
+    await borrarCuentaDePrueba(CARNET_SIN_SECCIONES);
   });
 
   it("devuelve la sección real del curso 'cursando', con curso/profesor/horarios resueltos", async () => {

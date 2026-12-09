@@ -167,6 +167,7 @@ model seccion {
   historial_curso     historial_curso[]
   horario_bloque      horario_bloque[]
   evaluacion          evaluacion[]
+  bloque_personal     bloque_personal[]
   curso               curso?            @relation(fields: [id_curso], references: [id_curso], onUpdate: NoAction)
   periodo             periodo           @relation(fields: [id_periodo], references: [id_periodo], onUpdate: NoAction)
   profesor            profesor?         @relation(fields: [id_profesor], references: [id_profesor], onUpdate: NoAction)
@@ -260,10 +261,14 @@ model bloque_personal {
   visible        Boolean  @default(true)
   creado_en      DateTime @default(now()) @db.Timestamptz(6)
   actualizado_en DateTime @default(now()) @db.Timestamptz(6)
+  /// Grupo del bloque (V15). null = todos los grupos del profesor en el período.
+  id_seccion     Int?
   profesor       profesor @relation(fields: [id_profesor], references: [id_profesor], onDelete: Cascade, onUpdate: NoAction, map: "fk_bloque_personal_profesor")
   periodo        periodo  @relation(fields: [id_periodo], references: [id_periodo], onDelete: Cascade, onUpdate: NoAction, map: "fk_bloque_personal_periodo")
+  seccion        seccion? @relation(fields: [id_seccion], references: [id_seccion], onDelete: Cascade, onUpdate: NoAction, map: "fk_bloque_personal_seccion")
 
   @@index([id_profesor, id_periodo], map: "ix_bloque_personal_profesor_periodo")
+  @@index([id_seccion], map: "ix_bloque_personal_seccion")
 }
 
 /// Evaluaciones de una sección en una semana del ciclo (V14). El dueño es seccion.id_profesor.

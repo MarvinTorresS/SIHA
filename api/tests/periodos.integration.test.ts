@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
-import jwt from "jsonwebtoken";
 import { createApp } from "../src/app";
 import { prisma } from "../src/db";
+import { borrarCuentaDePrueba, crearEstudianteDePrueba } from "./helpers/usuarios";
 
 /**
  * Tests de integración multi-período contra la BD real (horarios-db).
@@ -28,12 +28,8 @@ const P_INACTIVO = "209930";
 const CODIGOS_TEST = [P1, P2, P_INACTIVO];
 const CARNET = "TEST-PER-999";
 
-function tokenPara(carnet: string, carreraSigla: string): string {
-  return jwt.sign({ carnet, carreraSigla }, process.env.JWT_SECRET!, { expiresIn: "1h" });
-}
-
 async function limpiar() {
-  await prisma.estudiante.deleteMany({ where: { carnet: CARNET } });
+  await borrarCuentaDePrueba(CARNET);
   // horario_bloque cae por onDelete: Cascade de seccion.
   await prisma.seccion.deleteMany({ where: { periodo: { codigo: { in: CODIGOS_TEST } } } });
   await prisma.periodo.deleteMany({ where: { codigo: { in: CODIGOS_TEST } } });
@@ -146,16 +142,13 @@ describe("Soporte multi-período", () => {
     await crearSeccion("99001", idP2, cursoP, "Miércoles");
     await crearSeccion("99003", idP2, cursoA, "Jueves");
 
-    idEstudiante = (await prisma.estudiante.create({
-      data: {
-        carnet: CARNET,
-        nombre: "Estudiante de Prueba (multi-período)",
-        correo: `${CARNET}@test.una.ac.cr`,
-        id_carrera: isi.id_carrera,
-        password_hash: "no-aplica-en-este-test",
-      },
-    })).id_estudiante;
-    token = tokenPara(CARNET, isi.sigla);
+    const cuenta = await crearEstudianteDePrueba({
+      carnet: CARNET,
+      nombre: "Estudiante de Prueba (multi-período)",
+      idCarrera: isi.id_carrera,
+    });
+    idEstudiante = cuenta.idEstudiante!;
+    token = cuenta.token;
   });
 
   afterAll(async () => {

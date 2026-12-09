@@ -1,6 +1,7 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import { getDirectCorequisites } from "./prerrequisito.service";
 import { isSectionVisibleToCareer } from "./seccion-visibilidad";
+import { formatHora, toSeccionDTO, type SeccionDTO } from "./seccion-dto";
 import {
   buildEligibilityContext,
   evaluateCourse,
@@ -188,18 +189,6 @@ async function buscarSlotLibre(
     .filter((c) => patron.test(c.codigo) && !ocupados.has(c.id_curso))
     .sort((a, b) => a.codigo.localeCompare(b.codigo, undefined, { numeric: true }))[0];
   return libre?.id_curso ?? null;
-}
-
-/**
- * Formatea un valor Time de Prisma (llega como Date con fecha epoch
- * arbitraria, ej. 1970-01-01T13:00:00.000Z) a "HH:MM" en 24 horas.
- * Ver nota de arquitectura: "Prisma mapea Postgres TIME columns como
- * DateTime objects (not strings) -- conversion layer needed".
- */
-function formatHora(fecha: Date): string {
-  const horas = fecha.getUTCHours().toString().padStart(2, "0");
-  const minutos = fecha.getUTCMinutes().toString().padStart(2, "0");
-  return `${horas}:${minutos}`;
 }
 
 /** Período de una fila 'cursando' (null en cualquier otro estado). */
@@ -1576,19 +1565,7 @@ export async function volverACursando(carnet: string, codigoCurso: string): Prom
  * pueda reusar el componente de calendario ya existente en Mis Cursos
  * sin necesitar un tipo ni un mapeo aparte.
  */
-export interface SeccionCursando {
-  nrc: string;
-  codigoCurso: string;
-  titulo: string;
-  seccion: string;
-  creditos: number;
-  capacidad: number;
-  inscritos: number;
-  disponibles: number;
-  estadoOferta: string;
-  profesor: string;
-  horarios: HorarioBloqueInfo[];
-}
+export type SeccionCursando = SeccionDTO;
 
 /**
  * Secciones confirmadas ("cursando") de un estudiante en un período, para
@@ -1634,27 +1611,7 @@ export async function getSeccionesCursando(
   // y reventar con un curso sin horario que mostrar.
   return historial
     .filter((h) => h.seccion !== null)
-    .map((h) => {
-      const seccion = h.seccion!;
-      return {
-        nrc: seccion.nrc,
-        codigoCurso: h.curso.codigo,
-        titulo: h.curso.nombre,
-        seccion: seccion.numero_seccion,
-        creditos: Number(h.curso.creditos),
-        capacidad: seccion.capacidad,
-        inscritos: seccion.inscritos,
-        disponibles: seccion.disponibles,
-        estadoOferta: seccion.estado_oferta,
-        profesor: seccion.profesor?.nombre ?? "",
-        horarios: seccion.horario_bloque.map((bloque) => ({
-          dia: bloque.dia,
-          horaInicio: formatHora(bloque.hora_inicio),
-          horaFin: formatHora(bloque.hora_fin),
-          aula: bloque.aula,
-        })),
-      };
-    });
+    .map((h) => toSeccionDTO(h.seccion!, h.curso));
 }
 
 /**

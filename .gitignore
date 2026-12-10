@@ -53,17 +53,19 @@ orphaned_records.csv
 api/malla_isi.json
 
 # --- IDEs y editores ---
-.vscode/*
-!.vscode/extensions.json
+.vscode/
 .idea/
 *.swp
 *.swo
 
-# --- Configuracion local de Claude Code (permisos/preferencias personales) ---
-# NO ignorar .claude/skills/ ni CLAUDE.md/PRODUCT.md/DESIGN.md: esos documentan
-# convenciones del proyecto y deben seguir versionados.
-.claude/settings.local.json
-.claude/*.local.json
+# --- Herramientas de IA (configuración local, no es código del proyecto) ---
+.agents/
+.claude/
+.impeccable/
+CLAUDE.md
+DESIGN.md
+PRODUCT.md
+skills-lock.json
 
 # --- Sistema operativo ---
 .DS_Store

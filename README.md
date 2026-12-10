@@ -41,25 +41,13 @@ SIHA resuelve las dos cosas en un solo lugar, para **5 carreras** del Campus Cot
 ## Arquitectura
 
 ```mermaid
-flowchart LR
-    subgraph Fuentes
-        B[API de Banner SSB]
-        X[Excel de planes de estudio]
-    end
-    subgraph ETL["ETL en Python (GitHub Actions, diario)"]
-        E[run_etl.py]
-    end
-    DB[(PostgreSQL)]
-    API[API REST<br/>Node.js + Express + Prisma]
-    FE[Frontend React PWA]
-    T[Bot de Telegram]
-
-    B --> E
-    X --> E
-    E --> DB
-    E -. avisos .-> T
-    DB <--> API
-    API <--> FE
+flowchart TD
+    B[API de Banner SSB] --> E
+    X[Excel de planes de estudio] --> E
+    E["ETL en Python<br/>GitHub Actions, diario"] --> DB[(PostgreSQL)]
+    E -. avisos .-> T[Bot de Telegram]
+    DB <--> API["API REST<br/>Node.js + Express + Prisma"]
+    API <--> FE[Frontend React PWA]
 ```
 
 - **ETL:** consume Banner y el plan de estudios, normaliza los datos y los carga en PostgreSQL. Cada período se procesa en su propia transacción.
@@ -89,11 +77,11 @@ flowchart LR
 
 ```
 SIHA/
-├── api/              # API REST (Express + Prisma + TypeScript)
+├── api/              # API REST (Express + Prisma)
 ├── frontend/         # Aplicación React (PWA)
-├── data-extractor/   # ETL en Python: Banner + plan de estudios → PostgreSQL
-├── database/         # Migraciones SQL versionadas y correcciones de datos
-└── .github/workflows # ETL automatizado (cron diario)
+├── data-extractor/   # ETL en Python
+├── database/         # Migraciones SQL
+└── .github/workflows # ETL diario automatizado
 ```
 
 ## Ejecutar en local
